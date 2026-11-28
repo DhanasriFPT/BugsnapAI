@@ -3,6 +3,7 @@
 import express from 'express';
 import cors from 'cors';
 import config from './config/env.js';
+import { stripNulReviver } from './utils/json.js';
 import apiRoutes from './routes/index.js';
 import { notFoundHandler, errorHandler } from './middleware/errorHandler.js';
 
@@ -36,8 +37,8 @@ app.use(
 // Captures include a base64 screenshot (about 4/3 the size of the image),
 // so they get a larger body limit than every other route.
 const captureBodyLimitMb = Math.ceil(config.maxScreenshotMb * 1.4) + 1;
-app.use('/api/captures', express.json({ limit: `${captureBodyLimitMb}mb` }));
-app.use(express.json({ limit: '1mb' }));
+app.use('/api/captures', express.json({ limit: `${captureBodyLimitMb}mb`, reviver: stripNulReviver }));
+app.use(express.json({ limit: '1mb', reviver: stripNulReviver }));
 
 app.use('/api', apiRoutes);
 

@@ -20,31 +20,26 @@ async function deleteAllCaptures(request) {
   }
 }
 
-// Creates a capture through the real API; other statuses are set with PUT.
-async function seedCapture(request, overrides = {}, status = 'draft') {
+// Creates a New (draft) capture through the real API. Other statuses come only from
+// the real report workflow: see seedAnalyzed and seedApproved.
+async function seedCapture(request, overrides = {}) {
   const response = await request.post(api('/api/captures'), {
     data: buildCapture({ screenshot: screenshotDataUrl, ...overrides }),
   });
   expect(response.status()).toBe(201);
-  const capture = await response.json();
-  if (status !== 'draft') {
-    const update = await request.put(api(`/api/captures/${capture.id}`), { data: { status } });
-    expect(update.status()).toBe(200);
-  }
-  return capture;
+  return await response.json();
 }
 
 // The seeded data set used by most tests (newest last), made through the real API:
 // login = New (no AI report), checkout = AI draft (real analysis), search = Approved
 // (real review and approval), cart = New.
 async function seedStandardSet(request) {
-  const login = await seedCapture(request, { title: 'Login button does nothing' }, 'draft');
+  const login = await seedCapture(request, { title: 'Login button does nothing' });
   const checkout = await seedAnalyzed(request, { title: 'Checkout total is wrong' });
   const search = await seedApproved(request, { title: 'Search results are empty' });
   const cart = await seedCapture(
     request,
-    { title: 'Cart page crashes on CHECKOUT', expectedResult: '', jsErrors: { included: false } },
-    'draft'
+    { title: 'Cart page crashes on CHECKOUT', expectedResult: '', jsErrors: { included: false } }
   );
   return { login, checkout, search, cart };
 }

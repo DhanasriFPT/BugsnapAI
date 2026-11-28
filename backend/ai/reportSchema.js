@@ -5,6 +5,7 @@
 // is saved. If the answer is wrong, nothing is saved.
 import { Type } from '@google/genai';
 import { EVIDENCE_SOURCES } from './evidence.js';
+import { stripNulReviver } from '../utils/json.js';
 
 export const SEVERITIES = ['low', 'medium', 'high', 'critical'];
 export const CONFIDENCE_LEVELS = ['low', 'medium', 'high'];
@@ -103,7 +104,7 @@ const isObject = (value) => value !== null && typeof value === 'object' && !Arra
 export function validateAiReport(rawText, { sources }) {
   let data;
   try {
-    data = JSON.parse(rawText);
+    data = JSON.parse(rawText, stripNulReviver);
   } catch {
     throw new AiOutputError(['response is not valid JSON']);
   }

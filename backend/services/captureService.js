@@ -2,7 +2,7 @@
 import { randomUUID } from 'node:crypto';
 import { validateCaptureInput, validateCaptureUpdate } from '../validators/captureValidator.js';
 import { captureRepository, screenshotStore } from '../repositories/index.js';
-import { CAPTURE_STATUS, CAPTURE_STATUSES } from '../constants/captureStatus.js';
+import { CAPTURE_STATUS } from '../constants/captureStatus.js';
 import { AppError, NotFoundError } from '../utils/errors.js';
 
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
@@ -49,7 +49,7 @@ export async function getCapture(id) {
 
 export async function updateCapture(id, input) {
   assertValidId(id);
-  const changes = validateCaptureUpdate(input, CAPTURE_STATUSES);
+  const changes = validateCaptureUpdate(input);
   const record = await captureRepository.update(id, changes);
   if (!record) throw notFound(id);
   return record;

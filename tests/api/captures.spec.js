@@ -210,7 +210,7 @@ test.describe('Captures API: update (Milestone 5)', () => {
     await new Promise((resolve) => setTimeout(resolve, 20)); // make the timestamps differ
 
     const response = await request.put(`/api/captures/${created.id}`, {
-      data: { title: '  Checkout error (edited)  ', actualResult: 'Blank page', status: 'analyzed' },
+      data: { title: '  Checkout error (edited)  ', actualResult: 'Blank page' },
     });
 
     expect(response.status()).toBe(200);
@@ -220,16 +220,16 @@ test.describe('Captures API: update (Milestone 5)', () => {
       title: 'Checkout error (edited)', // trimmed
       description: created.description, // untouched
       actualResult: 'Blank page',
-      status: 'analyzed',
+      status: 'draft', // unchanged: only the report workflow changes the status
       createdAt: created.createdAt,
       screenshot: created.screenshot,
     });
     expect(Date.parse(updated.updatedAt)).toBeGreaterThan(Date.parse(created.updatedAt));
 
-    // The change is stored, and the list shows the new status.
+    // The change is stored, and the list shows the new title.
     expect((await (await request.get(`/api/captures/${created.id}`)).json()).title).toBe('Checkout error (edited)');
     const { captures } = await (await request.get('/api/captures')).json();
-    expect(captures.find((c) => c.id === created.id).status).toBe('analyzed');
+    expect(captures.find((c) => c.id === created.id).title).toBe('Checkout error (edited)');
   });
 
   test('A5-02: PUT validates fields', async ({ request }) => {
@@ -242,10 +242,6 @@ test.describe('Captures API: update (Milestone 5)', () => {
       { field: 'title', message: 'Bug title is required.' },
       { field: 'description', message: 'Bug description is required.' },
     ]);
-
-    const badStatus = await put({ status: 'closed' });
-    expect(badStatus.status()).toBe(400);
-    expect((await badStatus.json()).error.details[0].field).toBe('status');
 
     const tooLong = await put({ title: 'x'.repeat(151) });
     expect((await tooLong.json()).error.details[0].message).toBe('Bug title must be 150 characters or fewer.');
@@ -270,6 +266,47 @@ test.describe('Captures API: update (Milestone 5)', () => {
     const stored = await (await request.get(`/api/captures/${created.id}`)).json();
     expect(stored.title).toBe(created.title);
     expect(stored.page.url).toBe(created.page.url);
+  });
+
+  test('A5-05: PUT cannot change the status (it follows the report workflow)', async ({ request }) => {
+    const created = await (await request.post('/api/captures', { data: validCapture() })).json();
+
+    for (const status of ['approved', 'analyzed', 'draft', 'closed']) {
+      const response = await request.put(`/api/captures/${created.id}`, { data: { status } });
+      expect(response.status()).toBe(400);
+      expect((await response.json()).error.details.map((d) => d.message)).toContain('These fields cannot be changed: status.');
+    }
+    // Sent together with an allowed field, nothing is saved.
+    const mixed = await request.put(`/api/captures/${created.id}`, { data: { title: 'Sneaky approve', status: 'approved' } });
+    expect(mixed.status()).toBe(400);
+
+    const stored = await (await request.get(`/api/captures/${created.id}`)).json();
+    expect(stored.status).toBe('draft');
+    expect(stored.title).toBe(created.title);
+  });
+
+  test('A5-06: NUL characters are removed instead of failing with a server error', async ({ request }) => {
+    const response = await request.post('/api/captures', {
+      data: validCapture({
+        title: 'Bad\u0000 byte',
+        environment: { browserName: 'Chr\u0000ome' },
+        jsErrors: { included: true, status: 'collected', items: [{ type: 'error', message: 'Bad byte \u0000 in payload' }] },
+      }),
+    });
+    expect(response.status()).toBe(201);
+    const created = await response.json();
+    expect(created.title).toBe('Bad byte');
+    expect(created.environment.browserName).toBe('Chrome');
+    expect(created.jsErrors.items[0].message).toBe('Bad byte  in payload');
+
+    const updated = await request.put(`/api/captures/${created.id}`, { data: { title: 'Edited\u0000 title' } });
+    expect(updated.status()).toBe(200);
+    expect((await updated.json()).title).toBe('Edited title');
+
+    // Only NUL characters: the title is blank, so the normal validation message is shown.
+    const blank = await request.put(`/api/captures/${created.id}`, { data: { title: '\u0000\u0000' } });
+    expect(blank.status()).toBe(400);
+    expect((await blank.json()).error.details[0].message).toBe('Bug title is required.');
   });
 
   test('A5-04: PUT handles invalid and unknown IDs', async ({ request }) => {

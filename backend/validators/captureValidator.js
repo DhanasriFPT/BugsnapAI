@@ -242,20 +242,22 @@ export function validateCaptureInput(body) {
 
 // ---------------------------------------------------------------------------
 // PUT /api/captures/:id
-// Only the bug description fields and the status can change. The evidence
-// (page, screenshot, environment, JavaScript errors, capture time) is a record
-// of what happened, so it is read-only.
+// Only the bug description fields can change. The evidence (page, screenshot,
+// environment, JavaScript errors, capture time) is a record of what happened, so
+// it is read-only. The status is read-only too: it follows the report workflow
+// (analyze -> review -> approve), so setting it here would let a bug show as
+// approved without an approved report, or hide an approved one.
 // ---------------------------------------------------------------------------
-const EDITABLE_FIELDS = ['title', 'description', 'expectedResult', 'actualResult', 'status'];
+const EDITABLE_FIELDS = ['title', 'description', 'expectedResult', 'actualResult'];
 const READ_ONLY_FIELDS = [
-  'id', 'page', 'capturedAt', 'screenshot', 'environment', 'jsErrors', 'createdAt', 'updatedAt',
+  'id', 'status', 'page', 'capturedAt', 'screenshot', 'environment', 'jsErrors', 'createdAt', 'updatedAt',
 ];
 
 /**
- * @returns {Partial<{ title, description, expectedResult, actualResult, status }>}
+ * @returns {Partial<{ title, description, expectedResult, actualResult }>}
  * @throws {ValidationError}
  */
-export function validateCaptureUpdate(body, allowedStatuses) {
+export function validateCaptureUpdate(body) {
   if (!isPlainObject(body)) {
     throw new ValidationError([{ field: 'body', message: 'Request body must be a JSON object.' }]);
   }
@@ -280,13 +282,6 @@ export function validateCaptureUpdate(body, allowedStatuses) {
   }
   if ('actualResult' in body) {
     changes.actualResult = check.optionalText(body.actualResult, 'actualResult', 'Actual result', CAPTURE_LIMITS.actualResult);
-  }
-  if ('status' in body) {
-    if (!allowedStatuses.includes(body.status)) {
-      check.add('status', `Status must be one of: ${allowedStatuses.join(', ')}.`);
-    } else {
-      changes.status = body.status;
-    }
   }
 
   if (check.errors.length === 0 && Object.keys(changes).length === 0) {

@@ -16,7 +16,8 @@ const AUTH_CODES = new Set(['28P01', '28000']); // wrong password / user not all
 const MISSING_DATABASE = '3D000';
 const UNDEFINED_TABLE = '42P01';
 const UNIQUE_VIOLATION = '23505';
-const CHECK_OR_NOT_NULL = new Set(['23514', '23502', '22001', '22P02']);
+// 22021 / 22P05: text containing a NUL character (or other bytes PostgreSQL cannot store).
+const CHECK_OR_NOT_NULL = new Set(['23514', '23502', '22001', '22P02', '22021', '22P05']);
 
 /** @returns {'unavailable' | 'auth' | 'missing-database' | 'not-migrated' | 'unique' | 'invalid-data' | 'other'} */
 export function classifyDbError(error) {
