@@ -1,0 +1,56 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>BugSnap Test Shop – Checkout</title>
+    <style>
+      body { margin: 0; font-family: system-ui, sans-serif; background: #f1f1f1; color: #212121; }
+      header { padding: 16px 32px; background: #253858; color: #fff; font-weight: 700; font-size: 20px; }
+      main { max-width: 720px; margin: 32px auto; padding: 24px; background: #fff; border-radius: 12px; }
+      .alert { padding: 12px 16px; border-radius: 8px; background: #fb4141; color: #fff; font-weight: 600; }
+      label { display: block; margin-top: 16px; font-weight: 600; }
+      input { width: 100%; box-sizing: border-box; padding: 10px; margin-top: 6px; border: 1px solid #ccc; border-radius: 8px; }
+      button { margin-top: 20px; padding: 10px 20px; border: none; border-radius: 999px; background: #0c66e4; color: #fff; font-weight: 600; cursor: pointer; }
+    </style>
+  </head>
+  <body>
+    <!--
+      Controlled test page for BugSnap AI. It deliberately produces:
+        1. An unhandled promise rejection on load.
+        2. An uncaught TypeError on load.
+        3. Another uncaught error each time "Pay now" is clicked.
+      The card holder field exists to prove that BugSnap AI does NOT collect form values.
+    -->
+    <header>BugSnap Test Shop</header>
+    <main>
+      <h1>Checkout</h1>
+      <p class="alert" id="alert">An unexpected error occurred while loading your cart.</p>
+
+      <label for="card-holder">Card holder name</label>
+      <input id="card-holder" name="card-holder" autocomplete="off" />
+
+      <button type="button" id="pay-btn">Pay now</button>
+    </main>
+
+    <script>
+      // 1. Unhandled promise rejection (nobody calls .catch()).
+      Promise.reject(new Error('Payment service unavailable (test rejection)'));
+    </script>
+
+    <script>
+      // 2. Uncaught TypeError: the cart is undefined.
+      function calculateTotal(cart) {
+        return cart.items.reduce((sum, item) => sum + item.price, 0);
+      }
+      calculateTotal(undefined);
+    </script>
+
+    <script>
+      // 3. Error on demand.
+      document.getElementById('pay-btn').addEventListener('click', () => {
+        throw new Error('Pay now failed: invalid product id (test click error)');
+      });
+    </script>
+  </body>
+</html>

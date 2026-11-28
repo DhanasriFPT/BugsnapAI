@@ -1,0 +1,264 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Report Bug – BugSnap AI</title>
+    <link rel="stylesheet" href="capture.css" />
+  </head>
+  <body>
+    <!-- ===================== Loading ===================== -->
+    <div class="view" id="view-loading">
+      <header class="topbar">
+        <div class="brand">
+          <img class="brand-logo" src="../icons/icon.svg" alt="" width="36" height="36" />
+          <span class="brand-name">BugSnap AI</span>
+        </div>
+      </header>
+      <main class="center-card">
+        <p class="muted" role="status">Loading capture…</p>
+      </main>
+    </div>
+
+    <!-- ===================== Error ===================== -->
+    <div class="view" id="view-error" hidden>
+      <header class="topbar">
+        <div class="brand">
+          <img class="brand-logo" src="../icons/icon.svg" alt="" width="36" height="36" />
+          <span class="brand-name">BugSnap AI</span>
+        </div>
+      </header>
+      <main class="center-card">
+        <div class="card">
+          <h1 class="card-title">Capture not available</h1>
+          <p id="error-message" class="error-text"></p>
+          <button type="button" class="btn btn-primary" id="error-close-btn">Close</button>
+        </div>
+      </main>
+    </div>
+
+    <!-- ===================== Screen 2: Capture Bug form ===================== -->
+    <div class="view" id="view-form" hidden>
+      <header class="topbar">
+        <div class="brand">
+          <img class="brand-logo" src="../icons/icon.svg" alt="" width="36" height="36" />
+          <span class="brand-name">BugSnap AI</span>
+        </div>
+        <div class="topbar-actions">
+          <button type="button" class="btn btn-secondary" id="cancel-btn">Cancel</button>
+          <button type="submit" form="bug-form" class="btn btn-primary" id="save-btn">Capture and Save</button>
+        </div>
+      </header>
+
+      <main class="report-page">
+        <h1 class="page-title">Report Bug</h1>
+        <p class="lead">Review the suggested report below, edit it, and add what you saw.</p>
+
+        <div class="report-grid">
+          <form id="bug-form" class="report-form" novalidate>
+            <!-- Recorded automatically from the original tab; read-only. -->
+            <section class="page-info" id="page-info" aria-labelledby="page-info-heading">
+              <h2 id="page-info-heading" class="section-heading">Captured Page Information</h2>
+              <p class="hint">Recorded automatically from the page you captured. These details are read-only.</p>
+              <dl class="page-info-list">
+                <div class="page-info-row">
+                  <dt>Page title</dt>
+                  <dd id="info-page-title"></dd>
+                </div>
+                <div class="page-info-row">
+                  <dt>Page URL</dt>
+                  <dd id="info-page-url" class="page-info-url"></dd>
+                </div>
+                <div class="page-info-row">
+                  <dt>Browser</dt>
+                  <dd id="info-browser"></dd>
+                </div>
+                <div class="page-info-row">
+                  <dt>Operating system</dt>
+                  <dd id="info-os"></dd>
+                </div>
+                <div class="page-info-row">
+                  <dt>Captured</dt>
+                  <dd><time id="info-captured-at"></time></dd>
+                </div>
+                <div class="page-info-row">
+                  <dt>Screenshot</dt>
+                  <dd id="info-screenshot"></dd>
+                </div>
+              </dl>
+              <ul id="page-info-notes" class="page-info-notes" hidden></ul>
+            </section>
+
+            <div class="field">
+              <label for="bug-title">Bug title <span class="required" aria-hidden="true">*</span></label>
+              <input
+                id="bug-title"
+                type="text"
+                maxlength="150"
+                autocomplete="off"
+                required
+                aria-describedby="bug-title-error"
+                placeholder="e.g. Checkout page shows an error when paying"
+              />
+              <p class="field-error" id="bug-title-error"></p>
+              <p class="hint suggestion-hint" id="bug-title-suggestion" hidden></p>
+            </div>
+
+            <div class="field">
+              <label for="bug-description">Description <span class="required" aria-hidden="true">*</span></label>
+              <textarea
+                id="bug-description"
+                rows="11"
+                maxlength="5000"
+                required
+                aria-describedby="bug-description-error"
+                placeholder="What went wrong? Include the steps to reproduce it."
+              ></textarea>
+              <p class="field-error" id="bug-description-error"></p>
+              <p class="hint suggestion-hint" id="bug-description-suggestion" hidden></p>
+            </div>
+
+            <div class="field-row">
+              <div class="field">
+                <label for="expected-result">Expected result</label>
+                <textarea
+                  id="expected-result"
+                  rows="4"
+                  maxlength="2000"
+                  aria-describedby="expected-result-error"
+                  placeholder="What should have happened?"
+                ></textarea>
+                <p class="field-error" id="expected-result-error"></p>
+                <p class="hint suggestion-hint" id="expected-result-suggestion" hidden></p>
+              </div>
+              <div class="field">
+                <label for="actual-result">Actual result</label>
+                <textarea
+                  id="actual-result"
+                  rows="4"
+                  maxlength="2000"
+                  aria-describedby="actual-result-error"
+                  placeholder="What happened instead?"
+                ></textarea>
+                <p class="field-error" id="actual-result-error"></p>
+                <p class="hint suggestion-hint" id="actual-result-suggestion" hidden></p>
+              </div>
+            </div>
+
+            <fieldset class="errors-box">
+              <legend class="visually-hidden">JavaScript errors</legend>
+              <label class="checkbox">
+                <input type="checkbox" id="include-errors" checked aria-describedby="errors-summary" />
+                <span>Include JavaScript errors</span>
+              </label>
+              <p id="errors-summary" class="errors-summary"></p>
+              <ul id="errors-preview" class="errors-preview"></ul>
+            </fieldset>
+
+            <p id="form-message" class="form-message" role="alert"></p>
+          </form>
+
+          <aside class="screenshots" aria-labelledby="screenshots-heading">
+            <h2 id="screenshots-heading" class="section-heading">
+              Screenshots <span class="count-badge" aria-label="1 screenshot">1</span>
+            </h2>
+            <figure class="screenshot-card">
+              <img id="screenshot-preview" alt="Screenshot of the page being reported" />
+              <figcaption>Captured <time id="form-captured-at"></time></figcaption>
+            </figure>
+          </aside>
+        </div>
+      </main>
+    </div>
+
+    <!-- ===================== Screen 3: Evidence preview ===================== -->
+    <div class="view" id="view-evidence" hidden>
+      <header class="topbar">
+        <div class="evidence-heading">
+          <img class="brand-logo" src="../icons/icon.svg" alt="" width="36" height="36" />
+          <div class="evidence-heading-text">
+            <h1 id="evidence-title" class="evidence-title"></h1>
+            <p class="muted"><time id="evidence-captured-at"></time></p>
+          </div>
+        </div>
+        <div class="topbar-actions">
+          <button type="button" class="btn btn-secondary" id="copy-id-btn">Copy capture ID</button>
+          <button type="button" class="btn btn-primary" id="done-btn">Done</button>
+        </div>
+      </header>
+
+      <div class="save-banner" id="save-banner" role="status">
+        <span class="save-banner-icon" aria-hidden="true">✓</span>
+        <span>Bug evidence saved. Capture ID <code id="evidence-id"></code></span>
+      </div>
+
+      <main class="evidence-layout">
+        <section class="canvas" aria-label="Screenshot">
+          <img id="evidence-screenshot" alt="Screenshot of the reported page" />
+          <p id="evidence-screenshot-error" class="error-text" hidden>
+            The screenshot could not be loaded from the backend.
+          </p>
+        </section>
+
+        <aside class="sidebar">
+          <div class="tabs" role="tablist" aria-label="Evidence">
+            <button type="button" role="tab" class="tab" id="tab-report" aria-selected="true" aria-controls="panel-report">
+              Report
+            </button>
+            <button type="button" role="tab" class="tab" id="tab-console" aria-selected="false" aria-controls="panel-console" tabindex="-1">
+              Console <span class="tab-count" id="console-count"></span>
+            </button>
+          </div>
+
+          <div class="tab-panel" role="tabpanel" id="panel-report" aria-labelledby="tab-report">
+            <div class="pair-row">
+              <span class="pair"><span class="pair-label">Status</span><span class="pair-value">Saved</span></span>
+              <span class="pair"><span class="pair-label">Screenshot</span><span class="pair-value" id="ev-screenshot-size">—</span></span>
+            </div>
+
+            <section class="ev-section">
+              <h2 class="ev-heading">Description</h2>
+              <p id="ev-description" class="ev-text"></p>
+            </section>
+            <section class="ev-section" id="ev-expected-section">
+              <h2 class="ev-heading">Expected result</h2>
+              <p id="ev-expected" class="ev-text"></p>
+            </section>
+            <section class="ev-section" id="ev-actual-section">
+              <h2 class="ev-heading">Actual result</h2>
+              <p id="ev-actual" class="ev-text"></p>
+            </section>
+
+            <section class="ev-section">
+              <h2 class="ev-heading">Errors and logs</h2>
+              <p id="ev-errors-summary" class="ev-text"></p>
+            </section>
+
+            <section class="ev-section">
+              <h2 class="ev-heading">Environment</h2>
+              <div class="pair-row" id="ev-environment"></div>
+            </section>
+
+            <section class="ev-section">
+              <h2 class="ev-heading">Links</h2>
+              <p class="ev-text"><a id="ev-page-link" target="_blank" rel="noopener noreferrer"></a></p>
+              <p class="muted" id="ev-page-title"></p>
+            </section>
+          </div>
+
+          <div class="tab-panel" role="tabpanel" id="panel-console" aria-labelledby="tab-console" hidden>
+            <p id="ev-console-status" class="ev-text"></p>
+            <ul id="ev-console" class="console-list"></ul>
+            <p class="hint">
+              BugSnap AI records uncaught JavaScript errors and unhandled promise rejections from the
+              main page. It does not record console.log messages, network requests or errors inside
+              iframes.
+            </p>
+          </div>
+        </aside>
+      </main>
+    </div>
+
+    <script type="module" src="capture.js"></script>
+  </body>
+</html>

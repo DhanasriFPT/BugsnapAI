@@ -1,0 +1,40 @@
+# Dependencies
+node_modules/
+
+# Environment variables (contain secrets)
+.env
+.env.*
+!.env.example
+
+# Build output
+dist/
+build/
+
+# Playwright
+test-results/
+playwright-report/
+test-summary/
+blob-report/
+playwright/.cache/
+
+# Logs
+logs/
+*.log
+npm-debug.log*
+
+# Editor / OS files
+.vscode/*
+!.vscode/extensions.json
+.idea/
+.DS_Store
+Thumbs.db
+
+# Packed Chrome extension
+*.crx
+*.pem
+*.zip
+
+# BugSnap AI temporary storage (captures + screenshots), real and test
+backend/data/
+backend/uploads/
+.test-storage/

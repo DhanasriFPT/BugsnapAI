@@ -1,0 +1,32 @@
+{
+  "name": "bugsnap-ai",
+  "version": "1.0.0",
+  "description": "BugSnap AI - Automated Bug Report and Evidence Collector",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "install:all": "npm install && npm --prefix backend install && npm --prefix frontend install",
+    "dev:backend": "npm --prefix backend run dev",
+    "dev:frontend": "npm --prefix frontend run dev",
+    "db:setup": "npm --prefix backend run db:setup",
+    "db:start": "npm --prefix backend run db:start",
+    "db:stop": "npm --prefix backend run db:stop",
+    "db:status": "npm --prefix backend run db:status",
+    "db:migrate": "npm --prefix backend run db:migrate",
+    "db:import-files": "npm --prefix backend run db:import-files",
+    "ai:models": "npm --prefix backend run ai:models",
+    "jira:key": "npm --prefix backend run jira:key",
+    "flowpilot:check": "npm --prefix backend run flowpilot:check",
+    "test-pages": "node scripts/serve-test-pages.js",
+    "icons": "node scripts/generate-icons.js",
+    "test": "playwright test",
+    "test:headed": "playwright test --headed",
+    "test:report": "playwright show-report",
+    "test:summary": "node scripts/test-summary.js",
+    "test:flowpilot-contract": "node scripts/flowpilot-contract.mjs"
+  },
+  "devDependencies": {
+    "@playwright/test": "^1.65.1",
+    "pdfjs-dist": "6.4.299"
+  }
+}

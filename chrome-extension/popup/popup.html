@@ -1,0 +1,54 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <title>BugSnap AI</title>
+    <link rel="stylesheet" href="popup.css" />
+  </head>
+  <body>
+    <div class="popup">
+      <header class="popup-header">
+        <img class="logo" src="../icons/icon.svg" alt="" width="36" height="36" />
+        <div class="brand">
+          <h1 class="brand-name">BugSnap AI</h1>
+          <p class="brand-tagline">Bug Report &amp; Evidence Collector</p>
+        </div>
+        <button id="settings-btn" class="icon-btn" type="button" aria-label="Settings" title="Settings (coming soon)">
+          <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <circle cx="12" cy="12" r="3" />
+            <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06A1.65 1.65 0 0 0 4.68 15a1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06A1.65 1.65 0 0 0 9 4.68a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06A1.65 1.65 0 0 0 19.4 9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z" />
+          </svg>
+        </button>
+      </header>
+
+      <main class="popup-main">
+        <section class="page-card" aria-labelledby="page-card-heading" aria-busy="true" id="page-card">
+          <h2 id="page-card-heading" class="section-title">Current page</h2>
+
+          <dl class="page-details">
+            <dt>Title</dt>
+            <dd id="page-title" class="page-title">Loading…</dd>
+            <dt>URL</dt>
+            <dd id="page-url" class="page-url">—</dd>
+          </dl>
+
+          <p id="restricted-notice" class="notice notice-warning" hidden></p>
+        </section>
+
+        <div class="actions">
+          <button id="capture-bug-btn" class="btn btn-primary" type="button" disabled>Capture Bug</button>
+          <button id="open-dashboard-btn" class="btn btn-secondary" type="button">Open Dashboard</button>
+        </div>
+
+        <p id="popup-message" class="popup-message" role="status" aria-live="polite"></p>
+      </main>
+
+      <footer class="popup-footer">
+        <span>Version <span id="app-version">—</span></span>
+      </footer>
+    </div>
+
+    <!-- Manifest V3 forbids inline scripts, so the logic lives in popup.js -->
+    <script type="module" src="popup.js"></script>
+  </body>
+</html>

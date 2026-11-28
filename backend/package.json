@@ -1,0 +1,32 @@
+{
+  "name": "bugsnap-ai-backend",
+  "version": "1.0.0",
+  "description": "BugSnap AI - Express REST API",
+  "type": "module",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js",
+    "dev": "node --watch server.js",
+    "db:setup": "node scripts/localPostgres.js setup",
+    "db:start": "node scripts/localPostgres.js start",
+    "db:stop": "node scripts/localPostgres.js stop",
+    "db:status": "node scripts/localPostgres.js status",
+    "db:migrate": "node scripts/migrate.js",
+    "db:import-files": "node scripts/importFileCaptures.js",
+    "db:reset-test": "node scripts/resetTestDatabase.js",
+    "ai:models": "node scripts/listGeminiModels.js",
+    "jira:key": "node scripts/generateJiraKey.js",
+    "flowpilot:check": "node scripts/flowpilotCheck.js"
+  },
+  "engines": {
+    "node": ">=18"
+  },
+  "dependencies": {
+    "@google/genai": "2.32.0",
+    "cors": "^2.8.6",
+    "dotenv": "^18.0.10",
+    "express": "^5.3.0",
+    "pdfkit": "0.20.2",
+    "pg": "^8.23.1"
+  }
+}

@@ -1,0 +1,275 @@
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { defineConfig, devices } from '@playwright/test';
+
+const ROOT = path.dirname(fileURLToPath(import.meta.url));
+
+// Tests run their OWN servers and databases, so they never touch your dev
+// servers (5000 / 5180) or your real data (bugsnap_ai database, backend/uploads).
+// Requires the local PostgreSQL server to be running: npm run db:start
+//
+//   5100  test backend       DB bugsnap_ai_test            ← extension, API and db tests
+//   5101  dashboard backend  DB bugsnap_ai_dashboard_test  ← dashboard tests only (they
+//                            check exact totals, so nothing else may add captures)
+//   5174  test dashboard     React app wired to the 5101 backend
+//   5500  test pages         controlled pages with deliberate JS errors
+//   5199  fake Gemini API    deterministic AI answers (tests/mocks/fakeGeminiServer.js)
+//   5175  workflow dashboard PRODUCTION build of the React app, wired to the 5100 backend,
+//                            so the extension and the dashboard share data (tests/e2e/workflow.spec.js)
+//   5198  fake Jira          fake Atlassian OAuth + Jira Cloud REST API (tests/mocks/fakeJiraServer.js)
+//   5110  Jira backend       DB bugsnap_ai_jira_test, connected to the fake Jira ← tests/jira only
+//   5176  Jira dashboard     React app wired to the 5110 backend (Jira screens switched on)
+//   5197  fake FlowPilot     fake FlowPilot / FDETracker API (tests/mocks/fakeFlowPilotServer.js)
+//   5112  FlowPilot backend  DB bugsnap_ai_flowpilot_test, connected to the fake FlowPilot ← tests/flowpilot only
+//   5177  FlowPilot dashboard React app wired to the 5112 backend
+export const TEST_BACKEND_URL = 'http://localhost:5100';
+export const FLOWPILOT_BACKEND_URL = 'http://localhost:5112';
+export const FLOWPILOT_FRONTEND_URL = 'http://localhost:5177';
+export const FAKE_FLOWPILOT_URL = 'http://localhost:5197';
+export const FLOWPILOT_DATABASE = 'bugsnap_ai_flowpilot_test';
+export const JIRA_BACKEND_URL = 'http://localhost:5110';
+export const JIRA_FRONTEND_URL = 'http://localhost:5176';
+export const FAKE_JIRA_URL = 'http://localhost:5198';
+export const JIRA_DATABASE = 'bugsnap_ai_jira_test';
+export const DASHBOARD_BACKEND_URL = 'http://localhost:5101';
+export const TEST_FRONTEND_URL = 'http://localhost:5174';
+export const TEST_PAGES_URL = 'http://localhost:5500';
+export const FAKE_GEMINI_URL = 'http://localhost:5199';
+export const WORKFLOW_FRONTEND_URL = 'http://localhost:5175';
+
+export const TEST_DATABASE = 'bugsnap_ai_test';
+export const DASHBOARD_DATABASE = 'bugsnap_ai_dashboard_test';
+
+export const TEST_STORAGE_DIR = path.join(ROOT, '.test-storage');
+export const DASHBOARD_STORAGE_DIR = path.join(TEST_STORAGE_DIR, 'dashboard');
+const WORKFLOW_BUILD_DIR = path.join(TEST_STORAGE_DIR, 'workflow-dashboard');
+
+// Test backends use the real Gemini SDK, pointed at the fake Gemini server.
+// A short timeout keeps the timeout tests fast. No real API key is involved.
+const fakeGeminiEnv = {
+  GEMINI_API_KEY: 'fake-test-key',
+  GEMINI_MODEL: 'fake-gemini-model',
+  GEMINI_BASE_URL: FAKE_GEMINI_URL,
+  GEMINI_TIMEOUT_MS: '3000',
+  GEMINI_MAX_ATTEMPTS: '2',
+  GEMINI_SEND_SCREENSHOT: 'false',
+  // Jira is OFF for the 5100/5101 backends, even if backend/.env configures a real Jira
+  // (dotenv never overrides variables that are already set, even to an empty value).
+  JIRA_CLIENT_ID: '',
+  JIRA_CLIENT_SECRET: '',
+  JIRA_TOKEN_ENCRYPTION_KEY: '',
+  JIRA_SITE_URL: '',
+  JIRA_CAPTURE_ID_FIELD: '',
+  JIRA_AUTH_BASE_URL: '',
+  JIRA_API_BASE_URL: '',
+  // FlowPilot is OFF too: tests must never reach a real FlowPilot with real credentials.
+  FLOWPILOT_EMAIL: '',
+  FLOWPILOT_PASSWORD: '',
+  FLOWPILOT_API_URL: 'http://localhost:5999',
+};
+
+// The FlowPilot test backend talks to the fake FlowPilot. The account below exists only
+// in the fake server and protects nothing real.
+export const FLOWPILOT_TEST_ENV = {
+  ...fakeGeminiEnv,
+  PORT: '5112',
+  DB_NAME: FLOWPILOT_DATABASE,
+  UPLOADS_DIR: path.join(TEST_STORAGE_DIR, 'flowpilot', 'uploads'),
+  CORS_ORIGINS: FLOWPILOT_FRONTEND_URL,
+  FRONTEND_URL: FLOWPILOT_FRONTEND_URL,
+  FLOWPILOT_API_URL: FAKE_FLOWPILOT_URL,
+  FLOWPILOT_WEB_URL: 'http://localhost:5173',
+  FLOWPILOT_EMAIL: 'bugsnap-bot@flowpilot.example.com',
+  FLOWPILOT_PASSWORD: 'fake-flowpilot-password',
+  FLOWPILOT_PROJECT_KEY: 'BUGSNAP',
+  // Short, so the timeout and wrong-password tests are fast.
+  FLOWPILOT_TIMEOUT_MS: '2000',
+  FLOWPILOT_LOGIN_COOLDOWN_MS: '1500',
+};
+
+// The Jira test backend talks to the fake Jira server. The client ID/secret and the
+// encryption key below are TEST-ONLY values and protect nothing real.
+export const JIRA_TEST_ENV = {
+  ...fakeGeminiEnv,
+  PORT: '5110',
+  DB_NAME: JIRA_DATABASE,
+  UPLOADS_DIR: path.join(TEST_STORAGE_DIR, 'jira', 'uploads'),
+  CORS_ORIGINS: JIRA_FRONTEND_URL,
+  FRONTEND_URL: JIRA_FRONTEND_URL,
+  JIRA_CLIENT_ID: 'fake-jira-client-id',
+  JIRA_CLIENT_SECRET: 'fake-jira-client-secret',
+  JIRA_REDIRECT_URI: `${JIRA_BACKEND_URL}/api/jira/oauth/callback`,
+  JIRA_TOKEN_ENCRYPTION_KEY: 'dGVzdC1vbmx5LWppcmEta2V5LTMyLWJ5dGVzLWxvbmc=',
+  JIRA_AUTH_BASE_URL: FAKE_JIRA_URL,
+  JIRA_API_BASE_URL: FAKE_JIRA_URL,
+  JIRA_CAPTURE_ID_FIELD: 'customfield_10050',
+  JIRA_SEVERITY_PRIORITY_MAP: 'critical:Highest,high:High,medium:Medium,low:Low',
+  // Short, so the "Jira did not answer" tests are fast.
+  JIRA_TIMEOUT_MS: '2000',
+};
+
+// Migrate, empty the test database, then start the API.
+const startTestBackend = 'npm --prefix backend run db:migrate && npm --prefix backend run db:reset-test && npm --prefix backend start';
+
+export default defineConfig({
+  testDir: './tests',
+  globalSetup: './tests/global-setup.js',
+  fullyParallel: true,
+  forbidOnly: !!process.env.CI,
+  retries: process.env.CI ? 1 : 0,
+  timeout: 30_000,
+
+  // "list" prints results in the terminal; "html" creates a browsable report.
+  // "json" feeds the test summary page (npm run test:summary → test-summary/index.html).
+  reporter: [
+    ['list'],
+    ['html', { outputFolder: 'playwright-report', open: 'never' }],
+    ['json', { outputFile: 'test-summary/results.json' }],
+  ],
+  outputDir: 'test-results',
+
+  use: {
+    baseURL: TEST_FRONTEND_URL,
+    trace: 'on-first-retry',
+    screenshot: 'only-on-failure',
+  },
+
+  projects: [
+    {
+      // Fast tests for plain JavaScript logic (no browser needed).
+      name: 'unit',
+      testDir: './tests/unit',
+    },
+    {
+      name: 'api',
+      testDir: './tests/api',
+      use: { baseURL: TEST_BACKEND_URL },
+    },
+    {
+      // Database layer: connection, constraints, duplicates, failures, migration of old files.
+      name: 'db',
+      testDir: './tests/db',
+    },
+    {
+      name: 'e2e-chromium',
+      testDir: './tests/e2e',
+      use: { ...devices['Desktop Chrome'] },
+    },
+    {
+      // Milestone 9: Jira Cloud integration against the fake Jira server.
+      // One worker: the tests share one Jira connection (BugSnap AI has one per installation).
+      name: 'jira',
+      testDir: './tests/jira',
+      fullyParallel: false,
+      workers: 1,
+      use: { ...devices['Desktop Chrome'], baseURL: JIRA_FRONTEND_URL },
+    },
+    {
+      // Milestone 9 (FlowPilot edition): FlowPilot / FDETracker integration against the fake FlowPilot.
+      // One worker: the tests share one FlowPilot account session.
+      name: 'flowpilot',
+      testDir: './tests/flowpilot',
+      fullyParallel: false,
+      workers: 1,
+      use: { ...devices['Desktop Chrome'], baseURL: FLOWPILOT_FRONTEND_URL },
+    },
+  ],
+
+  webServer: [
+    {
+      command: 'node tests/mocks/fakeGeminiServer.js',
+      url: FAKE_GEMINI_URL,
+      reuseExistingServer: false,
+      timeout: 30_000,
+    },
+    {
+      command: startTestBackend,
+      url: `${TEST_BACKEND_URL}/api/health`,
+      reuseExistingServer: false,
+      timeout: 90_000,
+      env: {
+        ...fakeGeminiEnv,
+        PORT: '5100',
+        DB_NAME: TEST_DATABASE,
+        UPLOADS_DIR: path.join(TEST_STORAGE_DIR, 'uploads'),
+        // 5180: the default dashboard origin (CORS tests); 5175: the workflow dashboard.
+        CORS_ORIGINS: `http://localhost:5180,${WORKFLOW_FRONTEND_URL}`,
+      },
+    },
+    {
+      command: startTestBackend,
+      url: `${DASHBOARD_BACKEND_URL}/api/health`,
+      reuseExistingServer: false,
+      timeout: 90_000,
+      env: {
+        ...fakeGeminiEnv,
+        PORT: '5101',
+        DB_NAME: DASHBOARD_DATABASE,
+        UPLOADS_DIR: path.join(DASHBOARD_STORAGE_DIR, 'uploads'),
+        CORS_ORIGINS: TEST_FRONTEND_URL,
+      },
+    },
+    {
+      command: 'npm --prefix frontend run dev -- --port 5174',
+      url: TEST_FRONTEND_URL,
+      reuseExistingServer: false,
+      timeout: 60_000,
+      env: { VITE_API_BASE_URL: DASHBOARD_BACKEND_URL },
+    },
+    {
+      // Production build + "vite preview": the workflow test runs against the release build.
+      command: `npm --prefix frontend run build -- --outDir "${WORKFLOW_BUILD_DIR}" --emptyOutDir && npm --prefix frontend run preview -- --port 5175 --strictPort --outDir "${WORKFLOW_BUILD_DIR}"`,
+      url: WORKFLOW_FRONTEND_URL,
+      reuseExistingServer: false,
+      timeout: 120_000,
+      env: { VITE_API_BASE_URL: TEST_BACKEND_URL },
+    },
+    {
+      command: 'node tests/mocks/fakeJiraServer.js',
+      url: FAKE_JIRA_URL,
+      reuseExistingServer: false,
+      timeout: 30_000,
+    },
+    {
+      command: startTestBackend,
+      url: `${JIRA_BACKEND_URL}/api/health`,
+      reuseExistingServer: false,
+      timeout: 90_000,
+      env: JIRA_TEST_ENV,
+    },
+    {
+      command: 'npm --prefix frontend run dev -- --port 5176',
+      url: JIRA_FRONTEND_URL,
+      reuseExistingServer: false,
+      timeout: 60_000,
+      // The Atlassian Jira screens are hidden by default; the Jira tests switch them on.
+      env: { VITE_API_BASE_URL: JIRA_BACKEND_URL, VITE_ENABLE_JIRA: 'true' },
+    },
+    {
+      command: 'node tests/mocks/fakeFlowPilotServer.js',
+      url: FAKE_FLOWPILOT_URL,
+      reuseExistingServer: false,
+      timeout: 30_000,
+    },
+    {
+      command: startTestBackend,
+      url: `${FLOWPILOT_BACKEND_URL}/api/health`,
+      reuseExistingServer: false,
+      timeout: 90_000,
+      env: FLOWPILOT_TEST_ENV,
+    },
+    {
+      command: 'npm --prefix frontend run dev -- --port 5177',
+      url: FLOWPILOT_FRONTEND_URL,
+      reuseExistingServer: false,
+      timeout: 60_000,
+      env: { VITE_API_BASE_URL: FLOWPILOT_BACKEND_URL },
+    },
+    {
+      command: 'node scripts/serve-test-pages.js',
+      url: TEST_PAGES_URL,
+      reuseExistingServer: !process.env.CI,
+      timeout: 30_000,
+    },
+  ],
+});
