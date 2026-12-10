@@ -278,3 +278,8 @@ export function fetchQaFailures(classification, signal) {
 export function fetchQaSettings(signal) {
   return request('/api/qa-agent/settings', { signal });
 }
+
+/** What the agent did after each local git commit (post-commit hook), newest first. */
+export function fetchQaCommitTriggers(signal) {
+  return request('/api/qa-agent/commit-triggers', { signal });
+}

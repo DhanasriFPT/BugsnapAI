@@ -489,6 +489,87 @@ test.describe('QA Agent automation and runs API', () => {
     expect(stage(await (await request.get(`/api/qa-agent/agent/jobs/${second.id}`)).json(), 'approve').status).toBe('cancelled');
   });
 
+  test('QA-A14: a commit runs the approved, automated tests of features it shares a file with, and nothing else', async ({ request }) => {
+    // A feature about a file that commit 6db45bf changed, with approved and automated test cases.
+    const feature = await (
+      await request.post('/api/qa-agent/features', {
+        data: {
+          name: 'Bug details page',
+          description: 'The dashboard.',
+          acceptanceCriteria: [{ text: 'Dashboard loads' }, { text: 'Creates data [mock:mutating]' }],
+          detection: { source: 'changed_files', files: ['frontend/src/pages/BugDetailsPage.jsx'] },
+        },
+      })
+    ).json();
+    const { testCases } = await (await request.post(`/api/qa-agent/features/${feature.id}/generate`, { data: {} })).json();
+    await request.post('/api/qa-agent/test-cases/approve', { data: { ids: testCases.map((c) => c.id) } });
+    const automatable = testCases.filter((c) => c.automationFeasibility === 'automatable');
+    expect((await request.post('/api/qa-agent/automation/generate', { data: { ids: automatable.map((c) => c.id) } })).status()).toBe(200);
+    const [loads, mutating] = automatable;
+    const manual = testCases.find((c) => c.automationFeasibility !== 'automatable');
+
+    const sent = await request.post('/api/qa-agent/commit-trigger', { data: { commit: '6db45bf', branch: 'feature/instant-replay' } });
+    expect(sent.status()).toBe(202);
+    const trigger = await sent.json();
+    expect(trigger).toMatchObject({ triggerKey: expect.stringMatching(/^COMMIT-\d{3,}$/), shortSha: '6db45bf', status: 'received', duplicate: false });
+    expect(trigger.commit).toMatch(/^6db45bf[0-9a-f]{33}$/);
+
+    let done;
+    await expect
+      .poll(
+        async () => {
+          done = await (await request.get(`/api/qa-agent/commit-triggers/${trigger.id}`)).json();
+          return done.status;
+        },
+        { timeout: 200_000, intervals: [1000] }
+      )
+      .toMatch(/^(completed|no_related_tests|skipped|failed)$/);
+
+    expect(done.status, done.message).toBe('completed');
+    expect(done.matchedFeatures).toEqual([
+      expect.objectContaining({ id: feature.id, reasons: expect.arrayContaining(['same changed file: frontend/src/pages/BugDetailsPage.jsx']) }),
+    ]);
+    // Only the approved, validated case that changes no data ran; the others are listed with why.
+    expect(done.testCases).toEqual([{ id: loads.id, caseKey: loads.caseKey }]);
+    expect(done.leftOut).toEqual(
+      expect.arrayContaining([
+        { id: mutating.id, caseKey: mutating.caseKey, reason: 'Changes data: runs only when a person approves it for a run.' },
+        { id: manual.id, caseKey: manual.caseKey, reason: 'This test case is manual only.' },
+      ])
+    );
+    expect(done.run).toMatchObject({ status: 'passed', totals: { passed: 1, failed: 0 } });
+    expect(done.message).toContain('passed');
+
+    // The run is a normal run, recorded with who started it; the commit became a feature of its own.
+    const run = await (await request.get(`/api/qa-agent/runs/${done.run.id}`)).json();
+    expect(run).toMatchObject({ executedBy: 'Commit hook', testSuite: expect.stringMatching(/^Commit 6db45bf/) });
+    expect(run.results.map((r) => r.caseKey)).toEqual([loads.caseKey]);
+    const commitFeature = await (await request.get(`/api/qa-agent/features/${done.feature.id}`)).json();
+    expect(commitFeature).toMatchObject({ source: 'git_commit', gitRef: { commit: trigger.commit } });
+    expect(commitFeature.missingRequirements.length).toBeGreaterThan(0);
+
+    // The same commit again (an amend-free re-run of the hook) does nothing new.
+    const again = await request.post('/api/qa-agent/commit-trigger', { data: { commit: trigger.commit } });
+    expect(again.status()).toBe(200);
+    expect(await again.json()).toMatchObject({ id: trigger.id, duplicate: true, status: 'completed' });
+    const list = await (await request.get('/api/qa-agent/commit-triggers')).json();
+    expect(list.enabled).toBe(true);
+    expect(list.triggers.filter((t) => t.commit === trigger.commit)).toHaveLength(1);
+  });
+
+  test('QA-A15: commit triggers reject bad input and commits that are not in the repository', async ({ request }) => {
+    for (const data of [{}, { commit: 'not-a-sha' }, { commit: 'abc' }, { commit: '6db45bf', branch: 'bad branch;rm' }]) {
+      const response = await request.post('/api/qa-agent/commit-trigger', { data });
+      expect(response.status(), JSON.stringify(data)).toBe(400);
+      expect((await response.json()).error.code).toBe('VALIDATION_FAILED');
+    }
+    const unknown = await request.post('/api/qa-agent/commit-trigger', { data: { commit: 'abcdef1234567' } });
+    expect(unknown.status()).toBe(400);
+    expect((await unknown.json()).error.details[0].message).toContain('is not a branch or commit');
+    expect((await request.get('/api/qa-agent/commit-triggers/nope')).status()).toBe(400);
+    expect((await request.get('/api/qa-agent/commit-triggers/00000000-0000-4000-8000-000000000000')).status()).toBe(404);
+  });
+
   test('QA-A06: the QA instance reports its state and can be stopped; the overview counts runs', async ({ request }) => {
     const env = await (await request.get('/api/qa-agent/environment')).json();
     expect(env).toMatchObject({ status: 'running', problem: null, database: 'bugsnap_ai_qa_run_test', backendUrl: QA_BACKEND });

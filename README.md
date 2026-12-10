@@ -866,6 +866,33 @@ Database: migration `011_add_qa_agent_jobs.sql` adds `qa_agent_jobs`; no data ch
 | `GET /api/qa-agent/failures?classification=` | Failures with analysis and bug |
 | `GET /api/qa-agent/settings` | Read-only agent configuration |
 
+#### Automatic runs after each git commit
+
+`npm run qa:hook:install` adds a step to this clone's `.git/hooks/post-commit`. Other hook commands are kept;
+`npm run qa:hook:uninstall` removes only this step. After each commit, the step sends the commit ID to the
+backend and returns. It waits at most 3 s, never fails the commit, and is skipped during a rebase, merge or
+cherry-pick, or with `BUGSNAP_SKIP_QA=1`.
+
+The backend then works through the commit in the background, one commit at a time:
+
+1. It analyses the commit and saves it as a feature.
+2. It finds the features that share a changed file, module, API route or UI page with the commit.
+3. It runs their test cases that are **approved, automated and validated, and that change no data**, on the
+   isolated QA instance.
+
+Nothing unreviewed runs. New test cases still need requirements and a person's approval, and data-changing
+or destructive tests still need a person. The *AI QA Agent* overview lists each commit under *After each
+commit*, with its result. Details: `docs/QA_AGENT.md`, *Automatic runs after a commit*.
+
+Database: migration `013_add_qa_commit_triggers.sql` adds `qa_commit_triggers`; no data changes.
+Setting: `QA_COMMIT_TRIGGER_ENABLED` (default `true`).
+
+| Endpoint | What it does |
+|---|---|
+| `POST /api/qa-agent/commit-trigger` | `{ commit, branch? }` (7–40 hex characters, a commit of this repository) → **202** with the new trigger and `duplicate: false`. The same commit again → **200** with the existing trigger and `duplicate: true`. Not a commit → 400. Turned off → 409 `COMMIT_TRIGGER_DISABLED` |
+| `GET /api/qa-agent/commit-triggers` | `{ enabled, triggers }`, the last 50, newest first: status, message, the commit's feature, `matchedFeatures` (with reasons), `testCases` run, `leftOut` (with reasons), `run` |
+| `GET /api/qa-agent/commit-triggers/:id` | One trigger; `run` includes its totals |
+
 ### Jira integration (Milestone 9, first edition — hidden)
 
 > The Atlassian Jira Cloud screens are hidden in the dashboard since the FlowPilot integration

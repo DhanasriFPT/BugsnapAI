@@ -157,3 +157,16 @@ export const EVIDENCE_SOURCE_LABELS = {
 };
 /** Classifications for which a bug is the expected next step (others need confirmation). */
 export const BUG_CLASSIFICATIONS = ['product_defect', 'unknown'];
+
+/** Commit triggers: what the agent did after a git commit (post-commit hook). */
+export const COMMIT_TRIGGER_STATUS_LABELS = {
+  received: 'Received',
+  analysing: 'Analysing',
+  waiting: 'Waiting for another run',
+  running: 'Running tests',
+  completed: 'Tests ran',
+  no_related_tests: 'No related tests',
+  skipped: 'Skipped',
+  failed: 'Failed',
+};
+export const ACTIVE_COMMIT_TRIGGER_STATUSES = ['received', 'analysing', 'waiting', 'running'];

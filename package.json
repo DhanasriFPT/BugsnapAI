@@ -17,6 +17,8 @@
     "ai:models": "npm --prefix backend run ai:models",
     "jira:key": "npm --prefix backend run jira:key",
     "flowpilot:check": "npm --prefix backend run flowpilot:check",
+    "qa:hook:install": "node scripts/install-qa-commit-hook.js",
+    "qa:hook:uninstall": "node scripts/install-qa-commit-hook.js --uninstall",
     "test-pages": "node scripts/serve-test-pages.js",
     "icons": "node scripts/generate-icons.js",
     "test": "playwright test",

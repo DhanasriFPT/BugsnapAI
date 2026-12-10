@@ -6,6 +6,7 @@ import * as qaFailureService from '../services/qaFailureService.js';
 import * as qaReportService from '../services/qaReportService.js';
 import * as qaAgentService from '../services/qaAgentService.js';
 import * as qaSettingsService from '../services/qaSettingsService.js';
+import * as qaCommitTriggerService from '../services/qaCommitTriggerService.js';
 import { toCsv, toXlsx } from '../qa-agent/export/testCaseExport.js';
 
 const noStore = (res) => res.set('Cache-Control', 'no-store');
@@ -329,4 +330,21 @@ export async function listFailures(req, res) {
 export async function getAgentSettings(req, res) {
   noStore(res);
   res.json(qaSettingsService.getSettings());
+}
+
+// After a local git commit (post-commit hook): run the related, already approved tests.
+export async function triggerCommit(req, res) {
+  noStore(res);
+  const { trigger, created } = await qaCommitTriggerService.triggerCommit(req.body);
+  res.status(created ? 202 : 200).location(`/api/qa-agent/commit-triggers/${trigger.id}`).json({ ...trigger, duplicate: !created });
+}
+
+export async function listCommitTriggers(req, res) {
+  noStore(res);
+  res.json(await qaCommitTriggerService.listTriggers());
+}
+
+export async function getCommitTrigger(req, res) {
+  noStore(res);
+  res.json(await qaCommitTriggerService.getTrigger(req.params.id));
 }

@@ -106,6 +106,7 @@ All are new tables or new columns with defaults; no existing data is changed or 
 | `009_add_qa_failure_analysis.sql` | `qa_failure_analyses`, `qa_defects` (link from a failed result to a BugSnap capture) |
 | `010_add_qa_run_history.sql` | `build`, `scope`, `test_suite` on runs; `test_case` snapshot on results |
 | `011_add_qa_agent_jobs.sql` | `qa_agent_jobs` (agent runs, stages, waits, status) |
+| `013_add_qa_commit_triggers.sql` | `qa_commit_triggers` (one row per commit sent by the git hook: status, related features, tests run and left out, run) |
 
 ## 6. API endpoints
 
@@ -123,6 +124,7 @@ All under `/api/qa-agent`.
 | Reports | `GET /runs/:id/report`, `GET /runs/:id/report.{pdf,xlsx,html,json}`, `GET /runs/:id/compare?with=`, `GET /history` |
 | Agent | `GET`/`POST /agent/jobs`, `GET /agent/jobs/:id`, `POST /agent/jobs/:id/continue`, `/retry`, `/cancel` |
 | Settings | `GET /settings` (read-only) |
+| Commit triggers | `POST /commit-trigger`, `GET /commit-triggers`, `GET /commit-triggers/:id` |
 
 Request and response details: README, *AI QA Agent*.
 
@@ -354,6 +356,45 @@ suites were re-run: `qaAutomation.spec.js` and `qaExecutionReport.spec.js`, 19 p
 | 19 | Database persistence | Met | DB-01 (all QA tables), DB-16 (interrupted agent run recovers; status and finish-time constraints); the QE pages reload stored data | migrations 006–011, repositories | — |
 | 20 | Access controls | **Not met** | BugSnap has no login, and the project decided the QA Agent would not add one. Anyone who can reach the backend can use every QA endpoint | — | See *Known limitations* |
 
+### Automatic runs after a commit
+
+A local git **post-commit hook** sends each new commit to the backend, which then runs the related test cases
+that are **already approved and automated**. Nothing unreviewed runs.
+
+```
+ git commit ─▶ post-commit hook ─▶ POST /api/qa-agent/commit-trigger (202, returns at once)
+   ─▶ analyse the commit (saved as a feature, source "git commit")
+   ─▶ find related features: same changed file, same changed module, same API route, same UI page
+   ─▶ pick their approved test cases with validated, current automation that change no data
+   ─▶ start a normal run on the isolated QA instance ("Executed by: Commit hook")
+   ─▶ result on the overview page (*After each commit*) and under Test Runs
+```
+
+- **Install (once per clone):** `npm run qa:hook:install`. It adds a marked block to `.git/hooks/post-commit`
+  before the hook's final `exit` line. Other tools' commands in the same hook (for example FlowPilot) are kept,
+  and `core.hooksPath` is not changed. Running it again changes nothing. `npm run qa:hook:uninstall` removes
+  only this block.
+- **The hook never blocks or fails a commit.** It waits at most 3 s for the backend, prints one line, and
+  always exits with 0. If the backend is not running, the commit is simply not tested.
+- **Skipped:** during a rebase, cherry-pick, merge or revert, and when `BUGSNAP_SKIP_QA=1` is set.
+  `BUGSNAP_QA_URL` changes the backend address (default `http://localhost:5000`). `QA_COMMIT_TRIGGER_ENABLED=false`
+  in `backend/.env` makes the backend ignore commits.
+- **Why "related" needs a strong signal:** depending on the same code is not enough. In a larger change, that
+  would select almost every test. The catch-all modules *Database · migrations* and *Frontend · build
+  configuration* do not count.
+- **What is not run, and why it is listed:** test cases without validated automation, automation made from an
+  older version, manual-only cases, and cases that change data or are destructive. Those still need a person
+  to approve them for a run. More than 50 related cases are cut at 50. Draft test cases are ignored.
+- **No new test cases are generated on commit.** Generation needs written requirements and a person's approval.
+  The commit appears under *Features* with its missing requirements flagged; add them to generate test cases.
+- **One commit at a time,** in the order received. If another run is using the QA instance, the commit waits
+  (status *Waiting*) and retries every 15 s for up to 30 minutes. The same commit sent twice is processed once.
+- **Backend restart:** commits still being processed are marked *Failed* with a message. Their tests can be
+  started again from the dashboard.
+
+Statuses: `received` → `analysing` → (`waiting`) → `running` → `completed`, or `no_related_tests`,
+`skipped` (the commit changes no files) or `failed` (with the reason).
+
 ## 16. Known limitations
 
 - **No access control.** BugSnap has no users or login, and the QA Agent does not add one, by the project's
@@ -374,6 +415,9 @@ suites were re-run: `qaAutomation.spec.js` and `qaExecutionReport.spec.js`, 19 p
 - **Blocked is always 0.** Test cases that are not ready are refused before the run, so none are reported
   as blocked.
 - **Polling, not push.** The monitor refreshes every 1.5 s.
+- **Commit triggers are local only.** The hook works for commits made on this computer while the backend runs.
+  Commits pushed from other machines, and CI, are not watched. Only approved, non-destructive tests run
+  automatically.
 - **Retention.** Run folders, screenshots and traces stay on disk until deleted by hand.
 
 ## 17. How to run the agent

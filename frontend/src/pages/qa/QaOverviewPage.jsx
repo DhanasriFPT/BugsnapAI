@@ -7,6 +7,7 @@ import StateMessage from '../../components/StateMessage.jsx';
 import Icon from '../../components/Icon.jsx';
 import FeatureTable from '../../components/qa/FeatureTable.jsx';
 import QualityDashboard from '../../components/qa/QualityDashboard.jsx';
+import CommitTriggers from '../../components/qa/CommitTriggers.jsx';
 
 function QaOverviewPage() {
   const { load, reload } = useApiLoad((signal) => fetchQaOverview(signal), []);
@@ -70,6 +71,8 @@ function QaOverviewPage() {
       </section>
 
       <QualityDashboard />
+
+      <CommitTriggers />
 
       {load.status === 'ready' && (
         <section className="panel qa-repo-panel" aria-labelledby="qa-repo-heading">

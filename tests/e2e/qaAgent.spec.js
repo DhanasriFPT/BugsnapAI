@@ -45,6 +45,29 @@ test.describe('AI QA Agent pages', () => {
     await expect(page.getByTestId('feature-table').getByRole('row')).toHaveCount(3); // header + 2
   });
 
+  // Runs while no test case is approved yet, so the commit cannot start a run here (that is QA-A14).
+  test('QE-13: the overview lists what the agent did after each commit sent by the git hook', async ({ page, request }) => {
+    await page.goto('/qa-agent');
+    const panel = page.getByTestId('commit-triggers');
+    await expect(panel.getByRole('heading', { name: /After each commit/ })).toBeVisible();
+    await expect(panel.getByText('No commits received yet')).toBeVisible();
+    await expect(panel).toContainText('npm run qa:hook:install');
+
+    const sent = await request.post(api('/api/qa-agent/commit-trigger'), { data: { commit: '6db45bf', branch: 'feature/instant-replay' } });
+    expect([200, 202]).toContain(sent.status());
+    await page.reload();
+    const row = panel.getByTestId('commit-trigger-row').first();
+    await expect(row).toContainText('6db45bf');
+    await expect(row).toContainText('feature/instant-replay');
+    // The panel refreshes itself while the commit is processed.
+    await expect(row.getByTestId('commit-trigger-status')).toHaveText('No related tests', { timeout: 30_000 });
+    await expect(row).toContainText('0 features · 0 run');
+    await expect(row.getByRole('link', { name: /attach the last 15\/30\/60 s/ })).toHaveAttribute('href', /\/qa-agent\/features\//);
+    // The later tests count features: remove the one this commit added.
+    const { triggers } = await (await request.get(api('/api/qa-agent/commit-triggers'))).json();
+    for (const trigger of triggers) if (trigger.feature) await request.delete(api(`/api/qa-agent/features/${trigger.feature.id}`));
+  });
+
   test('QE-02: a feature entered by hand is saved, shows what is missing, and can be completed', async ({ page }) => {
     await page.goto('/qa-agent/features');
     await page.getByRole('main').getByRole('link', { name: 'New Feature', exact: true }).click();

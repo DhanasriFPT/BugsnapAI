@@ -1,5 +1,8 @@
 import { Router } from 'express';
 import {
+  triggerCommit,
+  listCommitTriggers,
+  getCommitTrigger,
   startAgentJob,
   listAgentJobs,
   getAgentJob,
@@ -112,5 +115,10 @@ router.post('/agent/jobs/:id/retry', retryAgentJob);
 router.post('/agent/jobs/:id/cancel', cancelAgentJob);
 router.get('/failures', listFailures);
 router.get('/settings', getAgentSettings);
+
+// After a local git commit: the post-commit hook sends the commit; related approved tests run.
+router.post('/commit-trigger', triggerCommit);
+router.get('/commit-triggers', listCommitTriggers);
+router.get('/commit-triggers/:id', getCommitTrigger);
 
 export default router;

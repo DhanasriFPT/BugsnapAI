@@ -3785,3 +3785,15 @@ a.cell-title:focus-visible {
 .recording-info {
   margin-top: 12px;
 }
+
+/* AI QA Agent: "After each commit" panel on the overview */
+.qa-trigger-commit {
+  min-width: 240px;
+}
+
+.qa-trigger-result {
+  min-width: 260px;
+  max-width: 460px;
+  white-space: normal;
+  line-height: 1.5;
+}

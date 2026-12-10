@@ -147,6 +147,11 @@ const config = {
       // Playwright trace of each FAILED test (on the isolated QA instance only). Traces are not masked.
       traces: (process.env.QA_AGENT_TRACES || 'on-failure').trim().toLowerCase() === 'off' ? 'off' : 'on-failure',
     },
+    // After each local git commit, the post-commit hook asks this backend to run the related, already
+    // approved tests (npm run qa:hook:install). Set to false to ignore those requests.
+    commitTrigger: {
+      enabled: parseBoolean(process.env.QA_COMMIT_TRIGGER_ENABLED, true),
+    },
   },
 
   // Where the dashboard runs (the Jira OAuth callback sends the browser back there).

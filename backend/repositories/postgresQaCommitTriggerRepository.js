@@ -1,0 +1,104 @@
+// Commit triggers of the AI QA Agent (table qa_commit_triggers, migration 013).
+import { query } from '../db/pool.js';
+import { toAppError } from '../db/errors.js';
+
+const iso = (value) => (value instanceof Date ? value.toISOString() : value);
+
+async function run(text, params) {
+  try {
+    return await query(text, params);
+  } catch (error) {
+    throw toAppError(error);
+  }
+}
+
+const COLUMNS = `t.id, t.trigger_key, t.commit_sha, t.short_sha, t.subject, t.branch, t.status, t.message,
+  t.feature_id, f.feature_key, t.run_id, r.run_key, r.status AS run_status,
+  t.matched_features, t.test_cases, t.left_out, t.created_at, t.updated_at, t.finished_at`;
+const FROM = `FROM qa_commit_triggers t
+  LEFT JOIN qa_features f ON f.id = t.feature_id
+  LEFT JOIN qa_execution_runs r ON r.id = t.run_id`;
+
+function toTrigger(row) {
+  return {
+    id: row.id,
+    triggerKey: row.trigger_key,
+    commit: row.commit_sha,
+    shortSha: row.short_sha,
+    subject: row.subject,
+    branch: row.branch,
+    status: row.status,
+    message: row.message,
+    feature: row.feature_id ? { id: row.feature_id, featureKey: row.feature_key } : null,
+    run: row.run_id ? { id: row.run_id, runKey: row.run_key, status: row.run_status } : null,
+    matchedFeatures: row.matched_features,
+    testCases: row.test_cases,
+    leftOut: row.left_out,
+    createdAt: iso(row.created_at),
+    updatedAt: iso(row.updated_at),
+    finishedAt: iso(row.finished_at),
+  };
+}
+
+const WRITABLE = {
+  status: 'status',
+  message: 'message',
+  featureId: 'feature_id',
+  runId: 'run_id',
+  matchedFeatures: 'matched_features',
+  testCases: 'test_cases',
+  leftOut: 'left_out',
+  finishedAt: 'finished_at',
+};
+const JSON_FIELDS = new Set(['matchedFeatures', 'testCases', 'leftOut']);
+const FINAL = ['completed', 'no_related_tests', 'skipped', 'failed'];
+
+export const postgresQaCommitTriggerRepository = {
+  /** Stores a new commit; null when this commit was already received. */
+  async create({ commit, shortSha, subject, branch }) {
+    const { rows } = await run(
+      `INSERT INTO qa_commit_triggers (commit_sha, short_sha, subject, branch) VALUES ($1, $2, $3, $4)
+       ON CONFLICT (commit_sha) DO NOTHING RETURNING id`,
+      [commit, shortSha, subject, branch]
+    );
+    return rows[0] ? this.findById(rows[0].id) : null;
+  },
+
+  async findById(id) {
+    const { rows } = await run(`SELECT ${COLUMNS} ${FROM} WHERE t.id = $1`, [id]);
+    return rows[0] ? toTrigger(rows[0]) : null;
+  },
+
+  async findByCommit(commit) {
+    const { rows } = await run(`SELECT ${COLUMNS} ${FROM} WHERE t.commit_sha = $1`, [commit]);
+    return rows[0] ? toTrigger(rows[0]) : null;
+  },
+
+  /** Newest first. */
+  async list(limit = 50) {
+    const { rows } = await run(`SELECT ${COLUMNS} ${FROM} ORDER BY t.seq DESC LIMIT $1`, [limit]);
+    return rows.map(toTrigger);
+  },
+
+  async update(id, values) {
+    const fields = Object.keys(WRITABLE).filter((field) => values[field] !== undefined);
+    const sets = fields.map((field, i) => `${WRITABLE[field]} = $${i + 2}`);
+    sets.push('updated_at = now()');
+    if (values.status && FINAL.includes(values.status) && values.finishedAt === undefined) sets.push('finished_at = now()');
+    await run(
+      `UPDATE qa_commit_triggers SET ${sets.join(', ')} WHERE id = $1`,
+      [id, ...fields.map((field) => (JSON_FIELDS.has(field) ? JSON.stringify(values[field]) : values[field]))]
+    );
+    return this.findById(id);
+  },
+
+  /** Triggers left unfinished by a backend that stopped: marked failed (nothing is still working on them). */
+  async failUnfinished(message) {
+    const { rowCount } = await run(
+      `UPDATE qa_commit_triggers SET status = 'failed', message = $1, updated_at = now(), finished_at = now()
+        WHERE status NOT IN (${FINAL.map((s) => `'${s}'`).join(', ')})`,
+      [message]
+    );
+    return rowCount;
+  },
+};
