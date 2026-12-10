@@ -415,8 +415,12 @@ test.describe('Instant Replay after an update that was not reloaded', () => {
     await expect(popup.getByRole('button', { name: 'Enable Instant Replay' })).toBeHidden();
     await expect(popup.getByRole('button', { name: 'Options' })).toBeHidden();
     await expect(popup.locator('#replay-active')).toBeHidden();
+    // Under load Chrome can still report the page as loading; the popup then shows a temporary
+    // "still loading" notice. Measure the settled popup, as a person sees it after the page loads.
+    await expect(popup.locator('#restricted-notice')).toBeHidden({ timeout: 15_000 });
     await popup.setViewportSize({ width: 800, height: 600 });
-    expect((await popup.locator('.popup').boundingBox()).height).toBeLessThanOrEqual(600);
+    const shown = await popup.locator('.popup :is(p, div)[id]:visible').evaluateAll((nodes) => nodes.map((n) => n.id).join(', '));
+    expect((await popup.locator('.popup').boundingBox()).height, `visible: ${shown}`).toBeLessThanOrEqual(600);
     await popup.locator('.popup').screenshot({ path: process.env.IR18_SHOT || test.info().outputPath('reload-needed.png') });
     // Still no status polling turning it into "Failed" later.
     await popup.waitForTimeout(2_500);
