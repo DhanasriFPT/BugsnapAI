@@ -6,12 +6,20 @@ import { postgresCaptureRepository } from './postgresCaptureRepository.js';
 import { postgresReportRepository } from './postgresReportRepository.js';
 import { postgresJiraRepository } from './postgresJiraRepository.js';
 import { postgresFlowpilotRepository } from './postgresFlowpilotRepository.js';
+import { postgresQaFeatureRepository } from './postgresQaFeatureRepository.js';
+import { postgresQaTestCaseRepository } from './postgresQaTestCaseRepository.js';
+import { postgresQaAutomationRepository } from './postgresQaAutomationRepository.js';
+import { postgresQaAgentJobRepository } from './postgresQaAgentJobRepository.js';
 import { createFileScreenshotStore } from './fileScreenshotStore.js';
 
 export const captureRepository = postgresCaptureRepository;
 export const reportRepository = postgresReportRepository;
 export const jiraRepository = postgresJiraRepository;
 export const flowpilotRepository = postgresFlowpilotRepository;
+export const qaFeatureRepository = postgresQaFeatureRepository;
+export const qaTestCaseRepository = postgresQaTestCaseRepository;
+export const qaAutomationRepository = postgresQaAutomationRepository;
+export const qaAgentJobRepository = postgresQaAgentJobRepository;
 
 export const screenshotStore = createFileScreenshotStore(
   path.join(config.storage.uploadsDir, 'screenshots')

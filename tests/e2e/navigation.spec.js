@@ -19,6 +19,18 @@ const ITEMS = [
   { label: 'Dashboard', path: '/', heading: 'Dashboard' },
   { label: 'All Bugs', path: '/bugs', heading: 'All Bugs' },
   { label: 'Approved Reports', path: '/approved', heading: 'Approved Reports' },
+  // AI QA Agent section
+  { label: 'Overview', path: '/qa-agent', heading: 'AI QA Agent' },
+  { label: 'New Features', path: '/qa-agent/features', heading: 'New Features' },
+  { label: 'Generate Test Cases', path: '/qa-agent/generate', heading: 'Generate Test Cases' },
+  { label: 'Test Case Repository', path: '/qa-agent/test-cases', heading: 'Test Case Repository' },
+  { label: 'Automation', path: '/qa-agent/automation', heading: 'Automation' },
+  { label: 'Test Runs', path: '/qa-agent/runs', heading: 'Test Runs' },
+  { label: 'Execution Reports', path: '/qa-agent/reports', heading: 'Execution Reports' },
+  { label: 'Execution History', path: '/qa-agent/history', heading: 'Execution History' },
+  { label: 'Live Execution Monitor', path: '/qa-agent/monitor', heading: 'Live Execution Monitor' },
+  { label: 'Defect Analysis', path: '/qa-agent/defects', heading: 'Defect Analysis' },
+  { label: 'Agent Settings', path: '/qa-agent/settings', heading: 'Agent Settings' },
   { label: 'Settings', path: '/settings', heading: 'Settings' },
   { label: 'Help', path: '/help', heading: 'Help' },
 ];
@@ -71,11 +83,11 @@ async function expectActive(page, label) {
 }
 
 test.describe('Sidebar navigation', () => {
-  test('N-01: exactly five items (Dashboard, All Bugs, Approved Reports, Settings, Help), no placeholders', async ({ page }) => {
+  test('N-01: exactly sixteen items (Dashboard, All Bugs, Approved Reports, the eleven AI QA Agent pages, Settings, Help), no placeholders', async ({ page }) => {
     await serveFixedCaptures(page);
     await page.goto(app('/'));
 
-    await expect(nav(page).getByRole('link')).toHaveCount(5);
+    await expect(nav(page).getByRole('link')).toHaveCount(ITEMS.length);
     await expect(nav(page).locator('.nav-label')).toHaveText(ITEMS.map((item) => item.label));
     for (const old of ['All Captures', 'Bug Reports', 'AI Analysis', 'Help & Support']) {
       await expect(nav(page).getByText(old, { exact: true })).toHaveCount(0);

@@ -66,7 +66,21 @@ const fakeGeminiEnv = {
   FLOWPILOT_EMAIL: '',
   FLOWPILOT_PASSWORD: '',
   FLOWPILOT_API_URL: 'http://localhost:5999',
+  // AI QA Agent phase 3: test backends never start a QA instance unless their own settings say so.
+  QA_AGENT_EXECUTION_DISABLED: 'true',
 };
+
+// AI QA Agent phase 3: each test backend that runs generated tests gets its own QA instance
+// (ports, throw-away database, work folder), so they never collide with each other or with the
+// QA instance of your development backend (5120/5121, bugsnap_ai_qa_run).
+const qaInstanceEnv = (backendPort, frontendPort, database, folder) => ({
+  QA_AGENT_EXECUTION_DISABLED: 'false',
+  QA_AGENT_ENV_BACKEND_PORT: String(backendPort),
+  QA_AGENT_ENV_FRONTEND_PORT: String(frontendPort),
+  QA_AGENT_ENV_DB: database,
+  QA_AGENT_WORK_DIR: path.join(TEST_STORAGE_DIR, folder),
+  QA_AGENT_ENV_IDLE_STOP_MS: '120000',
+});
 
 // The FlowPilot test backend talks to the fake FlowPilot. The account below exists only
 // in the fake server and protects nothing real.
@@ -191,6 +205,7 @@ export default defineConfig({
         ...fakeGeminiEnv,
         PORT: '5100',
         DB_NAME: TEST_DATABASE,
+        ...qaInstanceEnv(5140, 5141, 'bugsnap_ai_qa_run_test', 'qa-agent-api'),
         UPLOADS_DIR: path.join(TEST_STORAGE_DIR, 'uploads'),
         // 5180: the default dashboard origin (CORS tests); 5175: the workflow dashboard.
         CORS_ORIGINS: `http://localhost:5180,${WORKFLOW_FRONTEND_URL}`,
@@ -205,6 +220,7 @@ export default defineConfig({
         ...fakeGeminiEnv,
         PORT: '5101',
         DB_NAME: DASHBOARD_DATABASE,
+        ...qaInstanceEnv(5142, 5143, 'bugsnap_ai_qa_run_dashboard_test', 'qa-agent-dashboard'),
         UPLOADS_DIR: path.join(DASHBOARD_STORAGE_DIR, 'uploads'),
         CORS_ORIGINS: TEST_FRONTEND_URL,
       },

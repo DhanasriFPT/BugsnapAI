@@ -595,6 +595,270 @@ checks listed in `details`), `FLOWPILOT_AUTH_FAILED` 502, `FLOWPILOT_PERMISSION_
 BugSnap AI report and capture ID are in the description). One work item per report version; later
 edits are not synced. FlowPilot's own data (status, comments) is not read back.
 
+### AI QA Agent
+
+The **AI QA Agent** section of the sidebar was built in six phases. **Phase 1** records the features the
+agent will test and works out what their code changes affect. **Phase 2** analyses their requirements with AI
+and designs test cases for people to review. **Phase 3** turns approved test cases into Playwright tests and
+runs them for real against an isolated copy of BugSnap. **Phase 4** analyses failures with AI and turns
+them into BugSnap bugs. **Phase 5** adds execution reports, execution history with build comparison, and a
+quality dashboard. **Phase 6** coordinates everything as one agent run (Live Execution Monitor), adds Defect
+Analysis, read-only Agent Settings and Playwright traces for failed tests. The architecture, acceptance
+criteria and limitations are in [docs/QA_AGENT.md](docs/QA_AGENT.md).
+
+**New Features → New Feature:** choose where the feature comes from:
+
+| Source | What is read |
+|---|---|
+| Enter by hand | Nothing: you write the requirements, user stories and acceptance criteria |
+| Git commit | The files one commit changed (`git diff-tree`) |
+| Branch comparison | Everything the compare branch changed since it split from the base branch (`base...head`, like a pull request) |
+| Uncommitted changes | Staged, unstaged and new files (`git status`) |
+| List of files | Paths you name; each must be a file git tracks |
+
+**Detect changes** previews, without saving anything: the changed files, **impacted modules** (changed ones,
+plus modules that import changed code), **related APIs** (Express routes whose route or controller file imports
+changed code), affected **dashboard pages**, **existing regression tests** (tests that import affected code,
+call an affected API or open an affected page), and an estimated **risk level with its reasons**. When you save,
+the backend runs the detection again itself; detected facts are never accepted from the browser.
+
+Changed code does not say what the feature *should* do, so the agent lists **missing requirements** (no
+description, no acceptance criteria, APIs affected but no API behaviour described, …) for review instead of
+guessing. Acceptance criteria are numbered `AC-1`, `AC-2`, … so later test cases can be traced to them.
+A risk level you choose replaces the estimate; both are kept.
+
+**Safety:** git runs without a shell, with fixed read-only commands. Branch names and commit IDs are checked
+against a strict pattern and resolved to a commit SHA first, so they can never become git options. File paths
+must stay inside the repository, and files git ignores (such as `backend/.env`) are refused.
+
+**Settings** (`backend/.env`): `QA_AGENT_REPO_DIR` (default: this repository) and `QA_AGENT_GIT_TIMEOUT_MS`.
+Database: migration `006_add_qa_features.sql` adds the `qa_features` table (feature IDs `FEAT-001`, …);
+no existing table changes.
+
+| Endpoint | What it does |
+|---|---|
+| `GET /api/qa-agent/overview` | Feature counts, recent features, repository status |
+| `GET /api/qa-agent/repository` | Branches, recent commits, uncommitted change count |
+| `POST /api/qa-agent/features/detect` | Preview what a commit / branch comparison / files affect (saves nothing) |
+| `GET /api/qa-agent/features` · `POST /api/qa-agent/features` | List · create (`detection` optional) |
+| `GET` · `PUT` · `DELETE /api/qa-agent/features/:id` | Read · edit requirements and risk · delete |
+| `POST /api/qa-agent/features/:id/redetect` | Detect the changes again from the stored git input |
+
+#### Phase 2: requirement analysis and test cases
+
+**Generate Test Cases:** pick a feature and (optionally) give the AI guidance. A feature needs a description,
+requirements or acceptance criteria; changed code alone is not enough, and nothing is sent without them. Gemini
+returns a **requirement analysis** (business, validation, API and UI rules, open questions, edge cases),
+**test scenarios** (functional, negative, boundary, UI/API validation, integration, regression, security,
+accessibility, error handling) and **test cases** with ID (`TC_<MODULE>_001`), preconditions, fake test data,
+steps, expected result, priority, severity, UI/API/integration type, smoke/regression tags, automation
+feasibility (with a reason when manual), requirement references and a destructive flag.
+
+**Every answer is checked, never trusted:** a wrong structure rejects the whole answer and saves nothing (the run
+is recorded as failed). References to requirements that do not exist (`AC-9`) are removed and the case is
+flagged **Needs review**; so are untraceable cases, scenarios the AI was unsure about, and every case of a
+feature without acceptance criteria. Near-duplicates (same title, or ≥ 80 % the same words) of existing cases
+are skipped and listed. Only requirements, file paths, module names, API routes and existing test titles are
+sent, never file contents, and they are redacted like bug evidence. Repository data sits between data markers
+the AI is told never to take instructions from.
+
+**Test Case Repository:** filter by feature, status, priority, type and scenario, or show only cases that need
+review. Select cases to **approve**, **regenerate** (drafts of one feature, up to 20, with guidance; IDs stay)
+or **delete drafts**. Approved cases cannot be regenerated or deleted (reopen first), and a feature with
+approved cases cannot be deleted. Editing checks the version you edited (no lost updates) and returns an
+approved case to draft. The AI's original answer is kept with each case. **CSV** and **Excel** exports contain
+exactly the filtered cases; cells that look like formulas are neutralised.
+
+Database: migration `007_add_qa_test_cases.sql` adds `qa_generation_runs` and `qa_test_cases`; no existing
+table changes.
+
+| Endpoint | What it does |
+|---|---|
+| `POST /api/qa-agent/features/:id/generate` | Analyse requirements and generate draft test cases (`{ instructions? }`) |
+| `GET /api/qa-agent/features/:id/analysis` | Latest requirement analysis and the generation history |
+| `GET /api/qa-agent/test-cases` | List (`featureId`, `status`, `priority`, `testType`, `scenarioType`, `review=true`) |
+| `GET /api/qa-agent/test-cases/export.csv` · `export.xlsx` | Export with the same filters |
+| `GET` · `PUT` · `DELETE /api/qa-agent/test-cases/:id` | Read · edit (send `version`) · delete a draft |
+| `POST /api/qa-agent/test-cases/approve` · `regenerate` · `delete` | Bulk actions (`{ ids }`) |
+| `POST /api/qa-agent/test-cases/:id/reopen` | Approved → draft |
+
+#### Phase 3: automation and real test runs
+
+**Automation:** select approved test cases (one feature at a time) and choose **Generate automation**. The agent
+starts its **QA instance**, reads the accessibility tree (roles, names, labels) of the relevant pages, and asks
+Gemini for a **step plan** per test case: open a page, click / fill / select / check an element found by its
+role, label, text or test id, check what is visible or written, call an `/api/` endpoint and check its status
+and body. **The AI never writes code.** BugSnap validates every step (only known actions, ARIA roles and keys;
+pages are paths on the QA instance, API calls are `/api/` paths; no other hosts), compiles the plan into a
+Playwright TypeScript file in which every AI value is only a string literal, and checks Playwright can load it.
+Plans that fail a check are saved as **Failed validation** with the reasons; tests the steps cannot express
+are **Not automatable**. The compiled `.spec.ts` can be viewed and downloaded on the test case page.
+
+**Runs** (Automation → select → **Run**): only approved test cases whose validated script was made from their
+**current version** can run (editing a test case makes its script out of date). Destructive test cases, and
+plans that change data through the API, must be **approved for each run**. One run at a time. The QA
+database is emptied, then Playwright runs headless Chromium (`QA_AGENT_MAX_WORKERS` in parallel, per-test and
+whole-run time limits) and the run page updates live. Every result is exactly what Playwright reported:
+status, duration, each step, the step that failed, the error, and a full-page **screenshot at the moment of
+failure with password and `data-sensitive` fields masked**. Tests that did not report are errors, never
+passes. Runs can be cancelled.
+
+**The QA instance** is a second BugSnap (backend on `QA_AGENT_ENV_BACKEND_PORT`, a fresh dashboard build on
+`QA_AGENT_ENV_FRONTEND_PORT`) with its own database `QA_AGENT_ENV_DB` (must contain `_qa_run`; created by
+`npm run db:setup`). It has **no AI key, Jira or FlowPilot credentials**, so tests cannot cost money or reach
+external systems, and **your real data is never a target**. Its programs get a minimal environment (no secrets),
+run without a shell, stop with the backend (even if it is killed) and after `QA_AGENT_ENV_IDLE_STOP_MS` idle.
+Traces and videos are off (they could show unmasked data).
+
+Database: migration `008_add_qa_automation.sql` adds `qa_automation_scripts`, `qa_execution_runs` and
+`qa_execution_results`; no existing table changes. Run folders and screenshots: `backend/.qa-agent/` (git-ignored).
+
+| Endpoint | What it does |
+|---|---|
+| `GET /api/qa-agent/environment` · `POST …/environment/start` · `…/stop` | QA instance state, start, stop |
+| `GET /api/qa-agent/automation` | Approved test cases with automation state and last result (`featureId`) |
+| `POST /api/qa-agent/automation/generate` | Step plans → validated Playwright tests (`{ ids }`, one feature) |
+| `GET /api/qa-agent/test-cases/:id/automation` · `…/automation/script.ts` | Script, plan and readiness · download |
+| `GET` · `POST /api/qa-agent/runs` | List · start (`{ testCaseIds, approveDestructive, executedBy }`, 202) |
+| `GET /api/qa-agent/runs/:id` · `POST …/cancel` · `GET …/log` | Run with results · cancel · runner output |
+| `GET /api/qa-agent/runs/:id/results/:resultId/artifacts/:n` | Masked failure screenshot |
+
+#### Phase 4: failure analysis and defects
+
+**Evidence:** when a test fails, the compiled test also records the page URL and title, uncaught page errors,
+console errors, failed requests and HTTP responses ≥ 400 (at most 50 of each, redacted). The run page shows
+them under each failed result.
+
+**Signals:** BugSnap works out facts from each failure itself, without AI: timeout, element not found,
+ambiguous element, text or URL mismatch, unexpected API status, failed setup step, page/console/server
+errors, network failures, and the history of the same test case version (passed in another run → possibly
+flaky; failed at the same step before → consistent). Each signal says which classification it points to.
+
+**Analyse failure** (per failed result, on request): Gemini receives the redacted test case, failed step,
+error, browser evidence, history and signals as untrusted data and classifies the failure as *product defect,
+test issue, test data problem, environment problem, flaky* or *unknown*, with confidence, evidence, possible
+causes and a recommended next step. The answer is validated: facts that cite evidence which was not provided
+(for example the console when no console errors were recorded, or the screenshot when none was sent) are
+removed, and confidence drops to *low* when the classification contradicts every signal or no fact is left.
+Invalid answers save nothing. The screenshot is sent only when `GEMINI_SEND_SCREENSHOT=true`.
+
+**Create BugSnap bug** (on request): turns the failure into a normal **draft capture** (title, description
+with run, feature, test case, failed step, error, reproduction steps and the analysis; expected and actual
+result; page URL; browser errors; the masked screenshot) that goes through the usual analyse / review /
+approve / export flow. If the analysis says it is *not* a product defect, a person must confirm. The same
+failure (same test case, failed step and error, numbers ignored) in a later run is **linked to the existing
+bug** instead of creating a duplicate. **Re-run failed tests** on the run page starts a new run of just the
+failed test cases (destructive ones still need approval).
+
+Database: migration `009_add_qa_failure_analysis.sql` adds evidence columns to `qa_execution_results` and
+the tables `qa_failure_analyses` and `qa_defects` (a defect is removed with its capture).
+
+| Endpoint | What it does |
+|---|---|
+| `POST /api/qa-agent/runs/:id/results/:resultId/analysis` | AI failure analysis of a failed result |
+| `POST /api/qa-agent/runs/:id/results/:resultId/defect` | Create (201) or link (200) a BugSnap bug (`{ override }`) |
+
+#### Phase 5: execution reports, history and the quality dashboard
+
+**What a run records:** when a run starts, the **build** (backend version, git commit, branch and number of
+uncommitted changes), the **scope** (the features in the run, their acceptance criteria and test case counts)
+and a **test suite** name; each result keeps the test case's feature, type, priority, expected result and
+requirement references as they were. Reports therefore stay true when test cases change later. Runs from
+before phase 5 show "Not recorded" for these.
+
+**Execution report** (run page → *Execution report*; *Execution Reports* in the sidebar): built only from the
+run's stored results, analyses and bugs — **no AI**. All 16 sections of the specification: executive summary,
+feature information, coverage, execution summary, passed / failed / skipped / blocked-and-not-run cases,
+defect summary, severity distribution, failure analysis, automation details, environment, risks and
+limitations, recommendations and the final assessment (*Passed*, *Passed with risks*, *Not ready*,
+*Inconclusive*), each produced by a fixed rule from the numbers. Downloads: **PDF, Excel, HTML** (self-contained,
+no scripts) and **JSON**; sensitive values are masked in all of them.
+
+| Measure | Formula |
+|---|---|
+| Total | Passed + Failed + Skipped + Blocked + Not run + In progress |
+| Executed | Passed + Failed |
+| Pass % / Fail % | Passed / Executed × 100 · Failed / Executed × 100 |
+| Execution coverage | Executed / Total × 100 |
+| Automation coverage | Automated (validated, current version) / approved test cases of the features in scope |
+| Requirement coverage | Acceptance criteria referenced by executed tests / acceptance criteria in scope |
+
+Percentages with a zero denominator are **N/A**. Mapping: Playwright *failed* and *timed out* → Failed;
+*error* (the test could not run) → Not run, also counted as an infrastructure error; no result yet → In
+progress while the run is active. **Blocked is always 0**: the agent refuses to start test cases that are
+not ready. **Traces** (phase 6) are recorded for failed tests only and the report says they are not masked;
+runs before phase 6, or with `QA_AGENT_TRACES=off`, say "not recorded". Defect severity and priority come from the bug's reviewed BugSnap report ("not assessed"
+until then).
+
+**Execution History:** every run (filter by feature) with its build, results and pass %. Results are never
+changed after a run finishes. Select two runs → **compare** (newer vs older): newly failing tests, possible
+regressions (same test case version went from passing to failing), fixed tests, persistent failures, new
+bugs, test cases changed, added or removed, and the change in pass %, execution, requirement and automation
+coverage. Each report also compares itself with the previous finished run of the same test cases.
+
+**Quality dashboard** (AI QA Agent → Overview): features tested, test cases, automated and manual, passed /
+failed / skipped / blocked tests (the latest result of each automated test case), pass rate, automation
+coverage, active and critical defects; charts for the execution trend, pass/fail distribution, automation
+coverage, feature-wise coverage, defect severity and build comparison. Every chart has a hover/focus readout
+and a table view. *Active defects* are the BugSnap bugs created from QA failures that still exist (BugSnap
+bugs have no "closed" state).
+
+Database: migration `010_add_qa_run_history.sql` adds `build`, `scope` and `test_suite` to
+`qa_execution_runs` and `test_case` to `qa_execution_results`; no data changes.
+
+| Endpoint | What it does |
+|---|---|
+| `GET /api/qa-agent/runs/:id/report` | Report and comparison with the previous run |
+| `GET /api/qa-agent/runs/:id/report.pdf` · `.xlsx` · `.html` · `.json` | Download the report (finished runs) |
+| `GET /api/qa-agent/runs/:id/compare?with=<runId>` | Compare two runs (default: the previous run of the same tests) |
+| `GET /api/qa-agent/history?featureId=` | All runs with build and summary |
+| `GET /api/qa-agent/dashboard` | Dashboard widgets and chart data |
+
+#### Phase 6: the coordinated agent, live monitor, defect analysis and settings
+
+**Live Execution Monitor** (sidebar): choose a feature and **Start the agent**. One *agent run* (`AGENT-n`)
+goes through twelve stages, each shown live with its real outcome:
+
+| # | Stage | What happens |
+|---|---|---|
+| 1 | Analyse the feature | Risk, criteria, changed files; stops if the requirements are insufficient |
+| 2 | Generate test cases | Scenarios and test cases with AI, only if the feature has none (or "Generate more") |
+| 3 | Approve test cases | **Waits** while drafts exist: approve them in the repository, then *Continue* |
+| 4 | Generate automation | Step plans for approved cases without a current script (AI never writes code) |
+| 5 | Validate automation | Only validated scripts of the current test case version can run |
+| 6 | Approve destructive tests | **Waits** for each data-changing test; unapproved ones are left out |
+| 7 | Execute | A real run on the isolated QA instance, with live per-test progress |
+| 8 | Collect evidence | Counts the masked screenshots, traces, browser errors and failed requests stored |
+| 9 | Analyse failures | AI analysis of up to 10 failures (can be switched off) |
+| 10 | Prepare defects | Lists the bugs to create, already reported failures and non-defects — **never creates bugs** |
+| 11 | Execution report | The phase 5 report and its verdict |
+| 12 | Store history | The run is in Execution History and the dashboard |
+
+**Cancel** stops the agent (and its test run) at any stage. A failed stage can be **retried**; an agent run
+left working when the backend stopped is shown as **Interrupted** and can be **resumed** from that stage (a
+test run that already produced results is not repeated). One agent run works at a time, and one per feature
+can be open. Test generation now also receives the feature's **earlier results and reported bugs**, marked
+as unverified history (prompt `qa-test-cases-v2`).
+
+**Defect Analysis** (sidebar): every recent failure across runs with its classification, confidence and BugSnap
+bug; filter by classification or "not analysed". **Agent Settings** (sidebar): the configuration the agent
+really uses, **read-only** (change `backend/.env` and restart). No keys or passwords are shown.
+
+**Traces:** `QA_AGENT_TRACES=on-failure` (default) keeps a Playwright trace for failed tests only; download it
+from the failed result and open it with `npx playwright show-trace`. Traces are **not masked** (they contain
+only the QA instance's test data); `QA_AGENT_TRACES=off` switches them off.
+
+Database: migration `011_add_qa_agent_jobs.sql` adds `qa_agent_jobs`; no data changes.
+
+| Endpoint | What it does |
+|---|---|
+| `POST /api/qa-agent/agent/jobs` | Start an agent run `{ featureId, executedBy?, generate?: "if-none" or "always", analyseFailures? }` → 202 |
+| `GET /api/qa-agent/agent/jobs` · `/agent/jobs/:id` | Agent runs with their stages |
+| `POST /api/qa-agent/agent/jobs/:id/continue` | After an approval `{ approveDestructive?: [testCaseId] }` |
+| `POST /api/qa-agent/agent/jobs/:id/retry` · `/cancel` | Retry / resume, or cancel |
+| `GET /api/qa-agent/failures?classification=` | Failures with analysis and bug |
+| `GET /api/qa-agent/settings` | Read-only agent configuration |
+
 ### Jira integration (Milestone 9, first edition — hidden)
 
 > The Atlassian Jira Cloud screens are hidden in the dashboard since the FlowPilot integration

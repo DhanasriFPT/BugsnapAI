@@ -2,7 +2,7 @@ import { Link } from 'react-router-dom';
 import Icon from './Icon.jsx';
 
 /** A dashboard number. With `to`, the whole card links to the list it counts. */
-function StatCard({ label, value, hint, icon, tone, to }) {
+function StatCard({ label, value, hint, icon, tone, to, testId }) {
   const content = (
     <>
       <div className="stat-card-top">
@@ -11,7 +11,7 @@ function StatCard({ label, value, hint, icon, tone, to }) {
           <Icon name={icon} />
         </span>
       </div>
-      <p className="stat-value" data-testid={`stat-${tone}`}>
+      <p className="stat-value" data-testid={testId || `stat-${tone}`}>
         {value}
       </p>
       <p className="stat-hint">{hint}</p>

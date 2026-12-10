@@ -43,7 +43,7 @@ test.describe('Database', () => {
       "SELECT table_name FROM information_schema.tables WHERE table_schema = 'public' ORDER BY table_name"
     );
     expect(tables.map((r) => r.table_name)).toEqual([
-      'captures', 'flowpilot_submissions', 'jira_connections', 'jira_oauth_states', 'jira_submissions', 'reports', 'schema_migrations',
+      'captures', 'flowpilot_submissions', 'jira_connections', 'jira_oauth_states', 'jira_submissions', 'qa_agent_jobs', 'qa_automation_scripts', 'qa_defects', 'qa_execution_results', 'qa_execution_runs', 'qa_failure_analyses', 'qa_features', 'qa_generation_runs', 'qa_test_cases', 'reports', 'schema_migrations',
     ]);
   });
 
@@ -179,5 +179,36 @@ test.describe('Database', () => {
     expect(await insert('priority', "4, 'p1'")).toBe('23514'); // unknown priority
     expect(await insert('review', "5, '[]'")).toBe('23514'); // review must be an object
     expect(await insert('status, review, reviewed_at, approved_at, priority', "6, 'approved', '{}', now(), now(), 'high'")).toBeNull();
+  });
+
+  test('DB-16: an agent run left working by a stopped backend becomes interrupted and can be resumed', async () => {
+    const repo = backend.qaAgentJobRepository;
+    const stages = [
+      { key: 'analyze', label: 'Analyse', status: 'done', attempts: 1 },
+      { key: 'execute', label: 'Execute', status: 'running', attempts: 1 },
+      { key: 'report', label: 'Report', status: 'pending', attempts: 0 },
+    ];
+    const job = await repo.create({ featureId: null, stages, options: { generate: 'if-none' } });
+    try {
+      expect(job).toMatchObject({ status: 'running', currentStage: 'analyze', finishedAt: null });
+      expect(job.jobKey).toMatch(new RegExp('^AGENT-[0-9]+$'));
+      // Other running jobs belong to tests running in parallel: leave them alone.
+      const { rows } = await backend.query("SELECT id FROM qa_agent_jobs WHERE status = 'running' AND id <> $1", [job.id]);
+      await repo.interruptStale(rows.map((r) => r.id));
+      const stopped = await repo.find(job.id);
+      expect(stopped.status).toBe('interrupted');
+      expect(stopped.errorMessage).toContain('Resume it');
+      expect(stopped.stages.map((s) => s.status)).toEqual(['done', 'failed', 'pending']);
+      expect(stopped.stages[1].message).toContain('Interrupted');
+
+      // Finished jobs need a finish time; unknown statuses are rejected.
+      expect(await sqlErrorCode("UPDATE qa_agent_jobs SET status = 'completed', finished_at = NULL WHERE id = $1", [job.id])).toBe('23514');
+      expect(await sqlErrorCode("UPDATE qa_agent_jobs SET status = 'paused' WHERE id = $1", [job.id])).toBe('23514');
+      stopped.status = 'completed';
+      await repo.save(stopped);
+      expect((await repo.find(job.id)).finishedAt).not.toBeNull();
+    } finally {
+      await backend.query('DELETE FROM qa_agent_jobs WHERE id = $1', [job.id]);
+    }
   });
 });

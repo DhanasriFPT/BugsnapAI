@@ -2823,3 +2823,913 @@ a.cell-title:focus-visible {
     grid-template-columns: 1fr;
   }
 }
+
+/* ---------- AI QA Agent ---------- */
+.qa-card {
+  padding: 20px 28px;
+}
+
+.qa-card-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 12px;
+}
+
+.qa-card-title {
+  margin: 0 0 12px;
+  font-size: var(--font-h6);
+  font-weight: 700;
+  color: var(--color-navy);
+}
+
+.qa-card-header .qa-card-title {
+  margin: 0;
+}
+
+/* Sections inside a card already have the card's padding. */
+.qa-impact .details-section {
+  padding: 16px 0;
+}
+
+.qa-impact .details-columns .details-section + .details-section {
+  padding-left: 20px;
+}
+
+.qa-impact .details-columns .details-section:first-child {
+  padding-right: 20px;
+}
+
+.qa-plain-list {
+  margin: 0;
+  padding-left: 18px;
+}
+
+.qa-plain-list li + li {
+  margin-top: 4px;
+}
+
+.qa-code-list {
+  padding-left: 0;
+  list-style: none;
+}
+
+.qa-code-list code,
+.qa-path,
+.qa-ref {
+  font-family: ui-monospace, 'Cascadia Code', Consolas, monospace;
+  font-size: var(--font-small);
+  word-break: break-all;
+}
+
+.qa-ref {
+  padding: 2px 8px;
+  border-radius: 6px;
+  background: var(--color-surface-muted);
+  color: var(--color-dark);
+}
+
+.qa-tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.qa-tag {
+  padding: 3px 10px;
+  border-radius: 999px;
+  background: var(--color-surface-muted);
+  color: var(--color-dark);
+  font-size: var(--font-small);
+}
+
+.qa-tag-changed {
+  background: var(--color-tint-blue);
+  color: var(--color-primary-hover);
+  box-shadow: inset 0 0 0 1px #bfdbfe;
+}
+
+.qa-collapsible {
+  margin-top: 10px;
+}
+
+.qa-collapsible summary {
+  margin-bottom: 8px;
+  color: var(--color-primary);
+  font-size: var(--font-small);
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.qa-table td {
+  vertical-align: top;
+}
+
+.qa-nowrap {
+  white-space: nowrap;
+}
+
+.qa-added {
+  color: var(--color-success-text);
+}
+
+.qa-deleted {
+  color: var(--color-danger-text);
+}
+
+.qa-ok {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  color: var(--color-success-text);
+  font-size: var(--font-small);
+}
+
+.qa-prewrap {
+  white-space: pre-wrap;
+}
+
+.qa-requirements dd {
+  margin-bottom: 12px;
+}
+
+.qa-fieldset {
+  margin: 0;
+  padding: 0;
+  border: none;
+  min-width: 0;
+}
+
+.qa-criteria {
+  margin: 0 0 8px;
+  padding: 0;
+  list-style: none;
+}
+
+.qa-criterion {
+  display: grid;
+  grid-template-columns: 52px 1fr auto;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 6px;
+}
+
+.qa-criterion .field-error {
+  grid-column: 2 / 4;
+  margin: 0;
+}
+
+.qa-criterion-id {
+  font-family: ui-monospace, 'Cascadia Code', Consolas, monospace;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--color-muted);
+}
+
+.qa-source-options {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(190px, 1fr));
+  gap: 10px;
+}
+
+.qa-source {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 12px 14px;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius);
+  background: var(--color-surface);
+  cursor: pointer;
+}
+
+.qa-source:hover {
+  border-color: var(--color-light-blue);
+}
+
+.qa-source:focus-within {
+  outline: 2px solid var(--color-light-blue);
+  outline-offset: 1px;
+}
+
+.qa-source.active {
+  border-color: var(--color-primary);
+  background: var(--color-tint-blue);
+}
+
+.qa-source.disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.qa-source input {
+  position: absolute;
+  opacity: 0;
+  pointer-events: none;
+}
+
+.qa-source-label {
+  font-weight: 600;
+  color: var(--color-navy);
+}
+
+.qa-source-hint {
+  font-size: var(--font-small);
+  color: var(--color-muted);
+}
+
+.qa-detect {
+  margin-top: 16px;
+  padding-top: 16px;
+  border-top: 1px solid var(--color-divider);
+}
+
+.qa-detect > .btn {
+  margin-top: 4px;
+}
+
+.qa-detect .notice {
+  margin-top: 12px;
+}
+
+.qa-form-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 10px;
+  margin-top: 16px;
+}
+
+.qa-right {
+  text-align: right;
+}
+
+.qa-header-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin-top: 14px;
+}
+
+.qa-header-actions + .notice {
+  margin-top: 12px;
+}
+
+.qa-page .notice-block,
+.qa-page > .notice {
+  margin-bottom: 16px;
+}
+
+.qa-repo-panel {
+  margin-bottom: 20px;
+}
+
+.qa-repo-line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin: 0;
+  padding: 14px 20px;
+}
+
+@media (max-width: 720px) {
+  .qa-card {
+    padding: 16px;
+  }
+
+  .qa-impact .details-columns {
+    grid-template-columns: 1fr;
+  }
+
+  .qa-impact .details-columns .details-section + .details-section {
+    padding-left: 0;
+    border-left: none;
+  }
+
+  .qa-criterion {
+    grid-template-columns: 1fr auto;
+  }
+
+  .qa-criterion-id {
+    grid-column: 1 / 3;
+  }
+}
+
+.qa-add-criterion {
+  align-self: flex-start;
+  justify-self: start;
+  width: auto;
+}
+
+/* ---- AI QA Agent: requirement analysis and test cases (phase 2) ---- */
+
+.qa-small {
+  font-size: var(--font-small);
+}
+
+.qa-analysis {
+  display: grid;
+  gap: 12px;
+}
+
+.qa-analysis-summary {
+  margin: 0;
+}
+
+.qa-analysis-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+  gap: 16px;
+}
+
+.qa-subheading {
+  margin: 0 0 6px;
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--color-muted);
+}
+
+.qa-result-analysis {
+  margin-top: 20px;
+}
+
+.qa-inline-badge {
+  margin-left: 6px;
+}
+
+.qa-checklist li {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.qa-not-ok {
+  color: var(--color-warning-text);
+}
+
+.qa-badges {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin-left: 6px;
+}
+
+.qa-select-col {
+  width: 36px;
+}
+
+.qa-table tr.row-selected td {
+  background: var(--color-tint-blue);
+}
+
+.qa-filters {
+  align-items: flex-end;
+  padding: 12px 20px;
+  border-bottom: 1px solid var(--color-border);
+}
+
+.qa-filter {
+  display: grid;
+  gap: 4px;
+  font-size: var(--font-small);
+  font-weight: 600;
+  color: var(--color-muted);
+}
+
+.qa-filter-check {
+  align-self: center;
+  margin-top: 18px;
+}
+
+.qa-export-buttons {
+  display: flex;
+  gap: 8px;
+}
+
+.qa-bulk-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 20px;
+  border-bottom: 1px solid var(--color-border);
+  background: var(--color-background);
+}
+
+.panel > .notice {
+  margin: 12px 20px;
+}
+
+.qa-steps {
+  margin: 0;
+  padding-left: 20px;
+}
+
+.qa-steps li + li {
+  margin-top: 4px;
+}
+
+.qa-form-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+  gap: 0 16px;
+}
+
+.qa-inline-checks {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 20px;
+}
+
+.confirm-body textarea {
+  width: 100%;
+  margin-top: 4px;
+}
+
+.confirm-body p {
+  margin: 0 0 10px;
+}
+
+/* ---- AI QA Agent: automation and test runs (phase 3) ---- */
+
+.qa-env-body p {
+  margin: 0 0 6px;
+}
+
+.qa-automation-status {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.qa-code {
+  max-height: 420px;
+  margin: 8px 0;
+  padding: 12px 14px;
+  overflow: auto;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-sm);
+  background: var(--color-background);
+  font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
+  font-size: 12px;
+  line-height: 1.5;
+  white-space: pre;
+}
+
+.qa-error {
+  max-height: 260px;
+  white-space: pre-wrap;
+  word-break: break-word;
+  color: var(--color-danger-text);
+}
+
+.qa-results {
+  display: grid;
+  gap: 12px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.qa-result {
+  padding: 12px 14px;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-sm);
+}
+
+.qa-result-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+}
+
+.qa-result-toggle {
+  margin-left: auto;
+}
+
+.qa-failed-step {
+  margin: 8px 0 0;
+  font-weight: 600;
+  color: var(--color-danger-text);
+}
+
+.qa-result-body {
+  margin-top: 10px;
+}
+
+.qa-run-steps .qa-step-failed {
+  font-weight: 600;
+  color: var(--color-danger-text);
+}
+
+.qa-screenshot {
+  margin: 8px 0 0;
+}
+
+.qa-screenshot img {
+  display: block;
+  max-width: 100%;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-sm);
+}
+
+.qa-run-stats .stat-card {
+  padding: 16px 20px;
+}
+
+.qa-approvals {
+  margin-top: 12px;
+}
+
+.confirm-body input.input {
+  width: 100%;
+  margin-top: 4px;
+}
+
+/* ---- QA Agent phase 4: evidence, failure analysis, defects ---- */
+
+.qa-subtitle {
+  margin: 12px 0 6px;
+  font-size: 0.9rem;
+  font-weight: 600;
+}
+
+.qa-evidence-list {
+  margin: 0;
+  padding-left: 18px;
+  overflow-wrap: anywhere;
+}
+
+.qa-evidence-list li + li {
+  margin-top: 4px;
+}
+
+.qa-failure {
+  margin-top: 10px;
+}
+
+.qa-failure-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 8px;
+}
+
+.qa-analysis {
+  padding: 10px 12px;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-sm);
+  background: var(--color-background);
+}
+
+.qa-analysis-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.qa-analysis-summary {
+  margin: 8px 0 0;
+}
+
+.qa-confirm {
+  margin-top: 10px;
+}
+
+/* ---- QA Agent phase 5: dashboard charts ----
+   Categorical slots 1–3 of the validated palette (light surface). Text never uses these colours. */
+:root {
+  --viz-series-1: #257de0;
+  --viz-series-2: #f47230;
+  --viz-series-3: #00b894;
+  --viz-grid: #e7e7e7;
+}
+
+.viz-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(300px, 1fr));
+  gap: 16px;
+  margin-bottom: 24px;
+}
+
+.viz-card {
+  position: relative;
+  margin: 0;
+  padding: 16px;
+  background: var(--color-surface);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-sm);
+  min-width: 0;
+}
+
+.viz-card-wide {
+  grid-column: 1 / -1;
+}
+
+.viz-title {
+  margin-bottom: 12px;
+  font-weight: 600;
+  color: var(--color-text);
+}
+
+.viz-bars {
+  display: grid;
+  gap: 4px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.viz-bar-row {
+  display: grid;
+  grid-template-columns: minmax(80px, 38%) 1fr;
+  align-items: center;
+  gap: 10px;
+  min-height: 28px;
+  border-radius: 4px;
+  cursor: default;
+}
+
+.viz-bar-row:hover,
+.viz-bar-row:focus-visible {
+  background: var(--color-surface-muted);
+  outline: none;
+}
+
+.viz-bar-label {
+  overflow-wrap: anywhere;
+  font-size: 0.85rem;
+  color: var(--color-text);
+}
+
+.viz-bar-track {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  border-left: 1px solid var(--viz-grid);
+  min-width: 0;
+}
+
+.viz-bar {
+  display: block;
+  flex: none;
+  height: 16px;
+  border-radius: 0 4px 4px 0; /* rounded data end, square at the baseline */
+}
+
+.viz-bar-value {
+  flex: none;
+  font-size: 0.85rem;
+  font-variant-numeric: tabular-nums;
+  color: var(--color-text);
+}
+
+.viz-stack {
+  display: flex;
+  gap: 2px; /* surface gap between segments */
+  height: 20px;
+}
+
+.viz-stack-part {
+  min-width: 4px;
+  cursor: default;
+}
+
+.viz-stack-part:first-child {
+  border-radius: 4px 0 0 4px;
+}
+
+.viz-stack-part:last-child {
+  border-radius: 0 4px 4px 0;
+}
+
+.viz-stack-part:hover,
+.viz-stack-part:focus-visible,
+.viz-column-slot:hover .viz-column,
+.viz-column-slot:focus-visible .viz-column {
+  filter: brightness(1.12);
+  outline: none;
+}
+
+.viz-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 14px;
+  margin: 10px 0 0;
+  padding: 0;
+  list-style: none;
+  font-size: 0.85rem;
+  color: var(--color-text);
+}
+
+.viz-legend li {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.viz-swatch {
+  width: 10px;
+  height: 10px;
+  border-radius: 2px;
+}
+
+.viz-columns {
+  position: relative;
+  display: flex;
+  align-items: flex-end;
+  gap: 2px;
+  height: 160px;
+  margin-top: 12px;
+  padding: 0 0 22px 28px;
+  border-bottom: 1px solid var(--viz-grid);
+  overflow-x: auto;
+}
+
+.viz-axis-max {
+  position: absolute;
+  top: 0;
+  left: 0;
+}
+
+.viz-column-slot {
+  position: relative;
+  display: flex;
+  flex: 1 1 24px;
+  justify-content: center;
+  align-items: flex-end;
+  height: 100%;
+  min-width: 24px;
+  cursor: default;
+}
+
+.viz-column {
+  display: flex;
+  flex-direction: column-reverse; /* first series at the baseline */
+  gap: 2px;
+  width: 100%;
+  max-width: 24px;
+  min-height: 2px;
+  border-radius: 4px 4px 0 0;
+  overflow: hidden;
+}
+
+.viz-column-part {
+  min-height: 2px;
+}
+
+.viz-column-label {
+  position: absolute;
+  bottom: -20px;
+  white-space: nowrap;
+}
+
+.viz-tooltip {
+  position: fixed;
+  z-index: 50;
+  padding: 8px 10px;
+  background: var(--color-surface);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-sm);
+  box-shadow: 0 4px 16px rgba(15, 23, 42, 0.12);
+  font-size: 0.85rem;
+  color: var(--color-text);
+  pointer-events: none;
+}
+
+.viz-tooltip-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.viz-key-line {
+  width: 12px;
+  height: 2px;
+}
+
+.viz-table {
+  margin-top: 10px;
+  font-size: 0.85rem;
+}
+
+.viz-table summary {
+  cursor: pointer;
+  color: var(--color-muted);
+}
+
+.qa-compare-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+  gap: 12px;
+}
+
+.qa-download-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.qa-verdict {
+  font-size: 1.1rem;
+  font-weight: 700;
+}
+
+.qa-section-header {
+  margin-top: 8px;
+  padding: 0;
+}
+
+.qa-inline-field .select {
+  min-width: 220px;
+}
+
+/* ---- QA Agent phase 6: agent runs, live monitor, settings ---- */
+
+.qa-agent-start-fields {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: 12px 16px;
+  margin: 12px 0;
+}
+
+.qa-agent-start-fields fieldset {
+  border: 0;
+  margin: 0;
+  padding: 0;
+}
+
+.qa-agent-start-fields fieldset label {
+  display: block;
+  font-size: 0.9rem;
+}
+
+.qa-job-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+}
+
+.qa-job-head .qa-download-row {
+  margin-left: auto;
+}
+
+.qa-stages {
+  display: grid;
+  gap: 8px;
+  margin: 12px 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.qa-stage {
+  display: grid;
+  grid-template-columns: 90px 1fr;
+  align-items: start;
+  gap: 10px;
+  padding: 8px 10px;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-sm);
+}
+
+.qa-stage .pill {
+  justify-self: start;
+}
+
+.qa-stage-running,
+.qa-stage-waiting {
+  border-color: var(--color-primary);
+}
+
+.qa-stage-pending {
+  color: var(--color-muted);
+}
+
+.qa-stage-message {
+  margin: 4px 0 0;
+  font-size: 0.9rem;
+}
+
+.link-button {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--color-primary);
+  font: inherit;
+  cursor: pointer;
+  text-decoration: underline;
+}
+
+.qa-settings-row {
+  display: contents;
+}

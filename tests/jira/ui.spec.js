@@ -85,7 +85,7 @@ test.describe('Screen 9: Settings → Jira integration', () => {
 
   test('S9-05: Settings is reachable from the side navigation', async ({ page }) => {
     await page.goto('/');
-    await page.getByRole('navigation', { name: 'Main navigation' }).getByRole('link', { name: 'Settings' }).click();
+    await page.getByRole('navigation', { name: 'Main navigation' }).getByRole('link', { name: 'Settings', exact: true }).click();
     await expect(page).toHaveURL('/settings');
     await expect(page.getByRole('heading', { name: 'Settings', level: 1 })).toBeVisible();
   });

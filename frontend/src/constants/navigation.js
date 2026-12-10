@@ -58,6 +58,23 @@ export const NAV_SECTIONS = [
     ],
   },
   {
+    // AI QA Agent: one section per working stage. Later stages are added as they are built.
+    heading: 'AI QA Agent',
+    items: [
+      { label: 'Overview', path: '/qa-agent', icon: 'spark' },
+      { label: 'New Features', path: '/qa-agent/features', icon: 'code' },
+      { label: 'Generate Test Cases', path: '/qa-agent/generate', icon: 'edit' },
+      { label: 'Test Case Repository', path: '/qa-agent/test-cases', icon: 'fileText' },
+      { label: 'Automation', path: '/qa-agent/automation', icon: 'code' },
+      { label: 'Test Runs', path: '/qa-agent/runs', icon: 'checkCircle' },
+      { label: 'Execution Reports', path: '/qa-agent/reports', icon: 'fileText' },
+      { label: 'Execution History', path: '/qa-agent/history', icon: 'list' },
+      { label: 'Live Execution Monitor', path: '/qa-agent/monitor', icon: 'eye' },
+      { label: 'Defect Analysis', path: '/qa-agent/defects', icon: 'bug' },
+      { label: 'Agent Settings', path: '/qa-agent/settings', icon: 'settings' },
+    ],
+  },
+  {
     heading: 'Preferences',
     items: [
       { label: 'Settings', path: '/settings', icon: 'settings' },
@@ -78,5 +95,11 @@ export function activeNavPath(pathname, from) {
   if (pathname.startsWith('/captures/')) {
     return BUG_LIST_PATHS.includes(from) ? from : LIST_PAGES.bugs.path;
   }
+  // A feature's pages (/qa-agent/features/new, /qa-agent/features/<id>) belong to New Features.
+  if (pathname.startsWith('/qa-agent/features/')) return '/qa-agent/features';
+  // A test case's page belongs to the Test Case Repository.
+  if (pathname.startsWith('/qa-agent/test-cases/')) return '/qa-agent/test-cases';
+  // A run's page belongs to Test Runs.
+  if (pathname.startsWith('/qa-agent/runs/')) return '/qa-agent/runs';
   return ALL_ITEMS.find((item) => item.path === pathname)?.path ?? null;
 }

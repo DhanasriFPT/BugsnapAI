@@ -117,6 +117,35 @@ const config = {
     loginCooldownMs: Number(process.env.FLOWPILOT_LOGIN_COOLDOWN_MS) || 60_000,
   },
 
+  // AI QA Agent. Feature detection reads git history from this local repository only
+  // (default: the BugSnap AI repository this backend belongs to). Git runs without a shell,
+  // with fixed arguments, and nothing typed in the dashboard reaches a command line.
+  qaAgent: {
+    repoDir: path.resolve(BACKEND_ROOT, process.env.QA_AGENT_REPO_DIR || '..'),
+    gitTimeoutMs: Number(process.env.QA_AGENT_GIT_TIMEOUT_MS) || 15_000,
+    // Phase 3: generated tests run only against an isolated QA instance of BugSnap that the agent
+    // starts itself (own ports, own database emptied before every run). Never your real data.
+    workDir: resolveDir(process.env.QA_AGENT_WORK_DIR, '.qa-agent'),
+    // The QA instance started by the agent sets this, so it cannot start QA instances of its own.
+    executionDisabled: parseBoolean(process.env.QA_AGENT_EXECUTION_DISABLED, false),
+    environment: {
+      backendPort: Number(process.env.QA_AGENT_ENV_BACKEND_PORT) || 5120,
+      frontendPort: Number(process.env.QA_AGENT_ENV_FRONTEND_PORT) || 5121,
+      database: process.env.QA_AGENT_ENV_DB || 'bugsnap_ai_qa_run',
+      startTimeoutMs: Number(process.env.QA_AGENT_ENV_START_TIMEOUT_MS) || 120_000,
+      // Stopped after this long without use, to free memory and ports.
+      idleStopMs: Number(process.env.QA_AGENT_ENV_IDLE_STOP_MS) || 15 * 60_000,
+    },
+    execution: {
+      maxWorkers: Math.min(Math.max(Number(process.env.QA_AGENT_MAX_WORKERS) || 2, 1), 4),
+      testTimeoutMs: Number(process.env.QA_AGENT_TEST_TIMEOUT_MS) || 30_000,
+      runTimeoutMs: Number(process.env.QA_AGENT_RUN_TIMEOUT_MS) || 10 * 60_000,
+      maxCasesPerRun: 50,
+      // Playwright trace of each FAILED test (on the isolated QA instance only). Traces are not masked.
+      traces: (process.env.QA_AGENT_TRACES || 'on-failure').trim().toLowerCase() === 'off' ? 'off' : 'on-failure',
+    },
+  },
+
   // Where the dashboard runs (the Jira OAuth callback sends the browser back there).
   frontendUrl: (process.env.FRONTEND_URL || 'http://localhost:5180').replace(/\/+$/, ''),
 

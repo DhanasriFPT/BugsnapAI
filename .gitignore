@@ -38,3 +38,6 @@ Thumbs.db
 backend/data/
 backend/uploads/
 .test-storage/
+
+# AI QA Agent work folder (QA instance build, generated tests, run artifacts)
+backend/.qa-agent/

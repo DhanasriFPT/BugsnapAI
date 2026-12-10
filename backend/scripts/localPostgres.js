@@ -33,7 +33,11 @@ const SUPERUSER_PASSWORD_FILE = path.join(BASE, 'postgres-superuser-password.txt
 // different PostgreSQL already uses 5432 (set DB_PORT in backend/.env before db:setup).
 const PORT = Number(process.env.PG_PORT || readEnvFile().DB_PORT) || 5432;
 const APP_USER = 'bugsnap';
-const DATABASES = ['bugsnap_ai', 'bugsnap_ai_test', 'bugsnap_ai_dashboard_test', 'bugsnap_ai_jira_test', 'bugsnap_ai_flowpilot_test'];
+// *_qa_run*: throw-away databases for the AI QA Agent's isolated test instance (emptied before every run).
+const DATABASES = [
+  'bugsnap_ai', 'bugsnap_ai_test', 'bugsnap_ai_dashboard_test', 'bugsnap_ai_jira_test', 'bugsnap_ai_flowpilot_test',
+  'bugsnap_ai_qa_run', 'bugsnap_ai_qa_run_test', 'bugsnap_ai_qa_run_dashboard_test',
+];
 
 const exe = (name) => path.join(BIN, process.platform === 'win32' ? `${name}.exe` : name);
 // Passwords use only [0-9a-f], so they are safe to place inside SQL text.

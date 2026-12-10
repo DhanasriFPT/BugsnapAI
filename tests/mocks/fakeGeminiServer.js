@@ -19,6 +19,14 @@
 //   invalid-key   HTTP 400 INVALID_ARGUMENT, reason API_KEY_INVALID (what real Gemini sends for a wrong key)
 //   model         HTTP 404 NOT_FOUND
 //
+// QA Agent test design prompts (FEATURE_JSON) choose behaviour by a tag in the FEATURE name:
+//   (none)        analysis + scenarios + one case per acceptance criterion (+ a negative case)
+//   slow          the same after 1.5 s
+//   invalid-json / bad-schema / rate-limit / unavailable  as above
+//   untraceable   cases reference AC-99 and INVENTED-REF (must be removed and flagged)
+//   duplicates    two cases with the same title, and one repeating an existing case
+// Regeneration prompts (TEST_CASES_JSON) return every case rewritten, keeping its caseKey.
+//
 // GET /__requests returns the requests received (for redaction/prompt tests).
 import http from 'node:http';
 
@@ -82,8 +90,208 @@ function buildReport(evidence, { ungrounded = false } = {}) {
   };
 }
 
+// ---------- QA Agent test design ----------
+
+function readBlock(promptText, name) {
+  const match = new RegExp(`<<<${name}\\n([\\s\\S]*?)\\n${name}>>>`).exec(promptText);
+  return match ? JSON.parse(match[1]) : null;
+}
+
+const cleanName = (name) => name.replace(/\s*\[mock:[a-z-]+\]/, '');
+
+function fakeCase(feature, { scenarioRef, title, refs, type = 'ui', destructive = false, manual = false, tags = [] }) {
+  return {
+    ...(scenarioRef && { scenarioRef }),
+    module: cleanName(feature.name).split(/\s+/)[0] || 'Feature',
+    title,
+    description: `Checks: ${title}`,
+    preconditions: ['The application is running', 'The tester is on the home page'],
+    testData: [{ name: 'email', value: 'user@example.test' }],
+    steps: [`Open the ${cleanName(feature.name)} page`, `Perform: ${title}`, 'Observe the result'],
+    expectedResult: `${title} behaves as the requirement states.`,
+    priority: tags.includes('smoke') ? 'high' : 'medium',
+    severity: 'medium',
+    testType: type,
+    tags,
+    automationFeasibility: manual ? 'manual_required' : 'automatable',
+    manualReason: manual ? 'Needs a real email inbox.' : '',
+    requirementRefs: refs,
+    destructive,
+  };
+}
+
+function buildTestDesign(context, scenario) {
+  const { feature, existingTestCases } = context;
+  const criteria = feature.acceptanceCriteria.length
+    ? feature.acceptanceCriteria
+    : [{ id: feature.requirements ? 'REQUIREMENTS' : 'DESCRIPTION', text: feature.requirements || feature.description }];
+  const existingTitles = new Set(existingTestCases.map((c) => c.title.toLowerCase()));
+  const scenarios = [];
+  const testCases = [];
+  criteria.forEach((criterion, i) => {
+    const ref = `S-${i + 1}`;
+    const refs = scenario === 'untraceable' ? ['AC-99', 'INVENTED-REF'] : [criterion.id];
+    scenarios.push({ ref, type: 'functional', title: `Covers ${criterion.id}`, traceTo: refs, requiresReview: false, reviewReason: '' });
+    const title = `Verify ${criterion.id}: ${criterion.text}`.slice(0, 200);
+    if (!existingTitles.has(title.toLowerCase())) testCases.push(fakeCase(feature, { scenarioRef: ref, title, refs, tags: i === 0 ? ['smoke'] : [] }));
+  });
+  const negRef = `S-${criteria.length + 1}`;
+  scenarios.push({ ref: negRef, type: 'negative', title: 'Invalid input is rejected', traceTo: [criteria[0].id], requiresReview: true, reviewReason: 'The requirements do not say which error message to show.' });
+  const negTitle = `Reject invalid input for ${cleanName(feature.name)}`.slice(0, 200);
+  if (!existingTitles.has(negTitle.toLowerCase())) {
+    testCases.push(fakeCase(feature, { scenarioRef: negRef, title: negTitle, refs: [criteria[0].id], type: 'api', manual: true }));
+  }
+  if (testCases.length === 0) {
+    testCases.push(fakeCase(feature, { scenarioRef: 'S-1', title: `Extra check ${existingTestCases.length + 1} for ${cleanName(feature.name)}`, refs: [criteria[0].id] }));
+  }
+  if (scenario === 'duplicates') {
+    testCases.push({ ...testCases[0], description: 'Same check again.' });
+    if (existingTestCases[0]) testCases.push(fakeCase(feature, { scenarioRef: 'S-1', title: existingTestCases[0].title, refs: [criteria[0].id] }));
+  }
+  return {
+    analysis: {
+      summary: `${cleanName(feature.name)}: ${criteria.length} acceptance criteria to verify.`,
+      businessRules: criteria.map((c) => c.text).slice(0, 15),
+      validationRules: ['Required fields must be filled in.'],
+      apiBehaviour: context.codeImpact.relatedApis.slice(0, 3).map((api) => `${api} responds as before.`),
+      uiBehaviour: ['Errors are shown next to the field.'],
+      openQuestions: ['Which error message is shown for invalid input?'],
+      suggestedEdgeCases: ['Very long input values.'],
+    },
+    scenarios,
+    testCases,
+  };
+}
+
+async function handleTestDesign(req, res, promptText, record) {
+  const context = readBlock(promptText, 'FEATURE_JSON');
+  const cases = readBlock(promptText, 'TEST_CASES_JSON');
+  const scenario = /\[mock:([a-z-]+)\]/.exec(context.feature.name)?.[1] || 'success';
+  record(scenario, context.feature.name);
+  switch (scenario) {
+    case 'invalid-json':
+      return sendText(res, 'Here are your test cases: [{"title": ');
+    case 'bad-schema':
+      return sendText(res, JSON.stringify({ analysis: { summary: 'x' }, scenarios: [], testCases: [{ title: 'x', priority: 'urgent' }] }));
+    case 'rate-limit':
+      return sendGoogleError(res, 429, 'RESOURCE_EXHAUSTED', 'You exceeded your current quota.', [
+        { '@type': 'type.googleapis.com/google.rpc.RetryInfo', retryDelay: '30s' },
+      ]);
+    case 'unavailable':
+      return sendGoogleError(res, 503, 'UNAVAILABLE', 'The model is overloaded. Please try again later.');
+    case 'slow':
+      await sleep(1500);
+      break;
+    default:
+  }
+  if (cases) {
+    const testCases = cases.map((c) => ({
+      caseKey: c.caseKey,
+      ...fakeCase(context.feature, {
+        title: `${c.title.replace(/^Rewritten: /, '')}`.replace(/^/, 'Rewritten: ').slice(0, 200),
+        refs: c.requirementRefs?.length ? c.requirementRefs : ['DESCRIPTION'],
+      }),
+      description: context.instructions ? `Rewritten following: ${context.instructions}`.slice(0, 2000) : 'Rewritten.',
+    }));
+    return sendText(res, JSON.stringify({ testCases }));
+  }
+  return sendText(res, JSON.stringify(buildTestDesign(context, scenario)));
+}
+
+// ---------- QA Agent automation (step plans) ----------
+// Tags in the TEST CASE title choose the plan:
+//   (none)      open "/", check the "Dashboard" heading (only if the page snapshot sent shows it),
+//               call GET /api/health and check its body. API test cases: only the API steps.
+//   fail-run    also expects a heading that does not exist (a real failure when run)
+//   no-plan     automatable: false
+//   bad-plan    a plan that leaves the application (must be rejected by BugSnap)
+//   mutating    creates a feature through POST /api/qa-agent/features (needs approval to run)
+
+const planStep = (o) => ({ caseStep: 1, description: 'Step', action: '', targetBy: '', targetRole: '', targetName: '', value: '', key: '', path: '', method: '', body: '', expectedStatus: 0, ...o });
+
+function buildPlan(testCase, snapshots) {
+  const tag = /\[mock:([a-z-]+)\]/.exec(testCase.title)?.[1] || '';
+  if (tag === 'no-plan') return { caseKey: testCase.caseKey, automatable: false, reason: 'Needs a real email inbox.', steps: [] };
+  if (tag === 'bad-plan') {
+    return {
+      caseKey: testCase.caseKey,
+      automatable: true,
+      reason: '',
+      steps: [planStep({ action: 'goto', path: 'https://attacker.example/steal' }), planStep({ action: 'expectUrl', path: '/' })],
+    };
+  }
+  const api = [
+    planStep({ caseStep: 2, description: 'Call the health API', action: 'apiRequest', method: 'GET', path: '/api/health', expectedStatus: 200 }),
+    planStep({ caseStep: 3, description: 'The API reports ok', action: 'expectResponseText', value: '"status":"ok"' }),
+  ];
+  let steps = [];
+  if (testCase.testType !== 'api') {
+    const home = snapshots.find((page) => page.path === '/');
+    if (!home?.snapshot?.includes('heading "Dashboard"')) {
+      return { caseKey: testCase.caseKey, automatable: false, reason: 'The page snapshot of "/" was not provided.', steps: [] };
+    }
+    steps.push(
+      planStep({ description: 'Open the dashboard', action: 'goto', path: '/' }),
+      planStep({ description: 'The dashboard heading is shown', action: 'expectVisible', targetBy: 'role', targetRole: 'heading', targetName: 'Dashboard' })
+    );
+  }
+  steps.push(...api);
+  if (tag === 'fail-run') {
+    steps.push(planStep({ caseStep: 3, description: 'A heading that does not exist', action: 'expectVisible', targetBy: 'role', targetRole: 'heading', targetName: 'This heading does not exist' }));
+  }
+  if (tag === 'mutating') {
+    steps.unshift(
+      planStep({ caseStep: 0, description: 'Create a feature', action: 'apiRequest', method: 'POST', path: '/api/qa-agent/features', body: '{"name":"Created by automation"}', expectedStatus: 201 })
+    );
+  }
+  return { caseKey: testCase.caseKey, automatable: true, reason: '', steps };
+}
+
 async function handleGenerate(req, res, body) {
   const promptText = (body.contents || []).flatMap((c) => c.parts || []).map((p) => p.text || '').join('\n');
+  if (promptText.includes('<<<AUTOMATION_JSON')) {
+    const context = readBlock(promptText, 'AUTOMATION_JSON');
+    const title = context.testCases.map((c) => c.title).join(' | ');
+    requests.unshift({ receivedAt: new Date().toISOString(), path: req.url, apiKeyHeaderPresent: Boolean(req.headers['x-goog-api-key']), scenario: 'automation', title, body });
+    requests.length = Math.min(requests.length, 200);
+    if (title.includes('[mock:invalid-plan-json]')) return sendText(res, '{"testCases": [');
+    return sendText(res, JSON.stringify({ testCases: context.testCases.map((c) => buildPlan(c, context.pageSnapshots)) }));
+  }
+  if (promptText.includes('<<<FAILURE_JSON')) {
+    // Failure analysis: deterministic, from BugSnap's own signals. Tags in the test case title:
+    // [mock:invalid-analysis] broken JSON · [mock:analysis-test-issue] classify as a test issue ·
+    // [mock:ungrounded-analysis] add a fact citing console output that was not provided.
+    const context = readBlock(promptText, 'FAILURE_JSON');
+    const title = context.testCase.title;
+    requests.unshift({ receivedAt: new Date().toISOString(), path: req.url, apiKeyHeaderPresent: Boolean(req.headers['x-goog-api-key']), scenario: 'failure-analysis', title, body });
+    requests.length = Math.min(requests.length, 200);
+    if (title.includes('[mock:invalid-analysis]')) return sendText(res, '{"classification": ');
+    const suggested = context.signals.map((s) => s.suggests).find((s) => s !== 'unknown') || 'unknown';
+    const classification = title.includes('[mock:analysis-test-issue]') ? 'test_issue' : suggested;
+    const evidence = [
+      { fact: `The test failed at ${context.result.failedStep || 'an unknown step'}.`, source: 'failed_step' },
+      { fact: context.result.error.split('\n')[0] || 'No error message.', source: 'error' },
+      { fact: `Expected: ${context.testCase.expectedResult}`, source: 'test_case' },
+    ];
+    if (title.includes('[mock:ungrounded-analysis]')) evidence.push({ fact: 'The console shows a TypeError.', source: 'console' });
+    return sendText(
+      res,
+      JSON.stringify({
+        classification,
+        confidence: 'medium',
+        summary: `Mock analysis: ${context.testCase.caseKey} failed; the signals point to ${classification.replace('_', ' ')}.`,
+        evidence,
+        causes: [{ hypothesis: 'The expected element or text is not on the page.', basedOn: 'The error message.' }],
+        recommendation: classification === 'test_issue' ? 'Fix the failing step of the automation.' : 'Report the defect to the developers.',
+      })
+    );
+  }
+  if (promptText.includes('<<<FEATURE_JSON')) {
+    return handleTestDesign(req, res, promptText, (scenario, title) => {
+      requests.unshift({ receivedAt: new Date().toISOString(), path: req.url, apiKeyHeaderPresent: Boolean(req.headers['x-goog-api-key']), scenario, title, body });
+      requests.length = Math.min(requests.length, 200);
+    });
+  }
   const evidence = readEvidence(promptText);
   const title = evidence?.bugReportFromTester?.title || '';
   const scenario = /\[mock:([a-z-]+)\]/.exec(title)?.[1] || 'success';
