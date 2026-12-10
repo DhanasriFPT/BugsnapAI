@@ -25,7 +25,10 @@ export function errorHandler(err, req, res, next) {
   if (err.type === 'entity.too.large') {
     return res.status(413).json({
       error: {
-        message: `Request is too large. Screenshots must be smaller than ${config.maxScreenshotMb} MB.`,
+        message: req.originalUrl.includes('/recording')
+          ? `The screen recording is too large. Recordings must be smaller than ${config.maxRecordingMb} MB.`
+          : `Request is too large. Screenshots must be smaller than ${config.maxScreenshotMb} MB.`,
+        ...(req.originalUrl.includes('/recording') && { code: 'RECORDING_TOO_LARGE' }),
       },
     });
   }

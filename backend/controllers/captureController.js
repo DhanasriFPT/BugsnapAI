@@ -1,4 +1,6 @@
 import * as captureService from '../services/captureService.js';
+import { findRecording } from '../services/recordingService.js';
+import { toRecordingResponse } from './recordingController.js';
 
 const screenshotUrl = (id) => `/api/captures/${id}/screenshot`;
 
@@ -19,19 +21,21 @@ export async function listCaptures(req, res) {
 // POST /api/captures
 export async function createCapture(req, res) {
   const record = await captureService.createCapture(req.body);
-  res.status(201).location(`/api/captures/${record.id}`).json(toResponse(record));
+  // A new capture has no screen recording yet (the extension uploads it after this request).
+  res.status(201).location(`/api/captures/${record.id}`).json({ ...toResponse(record), recording: null });
 }
 
 // GET /api/captures/:id
 export async function getCapture(req, res) {
   const record = await captureService.getCapture(req.params.id);
-  res.json(toResponse(record));
+  // The Instant Replay recording, if one is attached (null otherwise).
+  res.json({ ...toResponse(record), recording: toRecordingResponse(await findRecording(record.id)) });
 }
 
 // PUT /api/captures/:id — updates the editable fields that are sent.
 export async function updateCapture(req, res) {
   const record = await captureService.updateCapture(req.params.id, req.body);
-  res.json(toResponse(record));
+  res.json({ ...toResponse(record), recording: toRecordingResponse(await findRecording(record.id)) });
 }
 
 // DELETE /api/captures/:id

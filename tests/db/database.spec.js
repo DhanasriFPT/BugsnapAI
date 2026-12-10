@@ -38,12 +38,13 @@ test.describe('Database', () => {
 
     const { rows: migrations } = await backend.query('SELECT name FROM schema_migrations ORDER BY name');
     expect(migrations.map((r) => r.name)).toContain('001_create_captures_and_reports.sql');
+    expect(migrations.map((r) => r.name)).toContain('012_add_capture_recordings.sql');
 
     const { rows: tables } = await backend.query(
       "SELECT table_name FROM information_schema.tables WHERE table_schema = 'public' ORDER BY table_name"
     );
     expect(tables.map((r) => r.table_name)).toEqual([
-      'captures', 'flowpilot_submissions', 'jira_connections', 'jira_oauth_states', 'jira_submissions', 'qa_agent_jobs', 'qa_automation_scripts', 'qa_defects', 'qa_execution_results', 'qa_execution_runs', 'qa_failure_analyses', 'qa_features', 'qa_generation_runs', 'qa_test_cases', 'reports', 'schema_migrations',
+      'capture_recordings', 'captures', 'flowpilot_submissions', 'jira_connections', 'jira_oauth_states', 'jira_submissions', 'qa_agent_jobs', 'qa_automation_scripts', 'qa_defects', 'qa_execution_results', 'qa_execution_runs', 'qa_failure_analyses', 'qa_features', 'qa_generation_runs', 'qa_test_cases', 'reports', 'schema_migrations',
     ]);
   });
 

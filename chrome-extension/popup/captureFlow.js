@@ -9,6 +9,7 @@ import { saveDraft } from '../shared/draftStore.js';
 import { buildPageInfo } from '../shared/pageMetadata.js';
 import { getEnvironmentInfo } from '../shared/environment.js';
 import { getPageAccess } from './urlUtils.js';
+import { replayAvailability } from '../shared/replay/settings.js';
 
 // chrome.storage.session holds 10 MB in total. Large PNGs fall back to JPEG.
 const MAX_PNG_DATA_URL_LENGTH = 6 * 1024 * 1024;
@@ -93,10 +94,39 @@ async function readEnvironment(tab) {
   }
 }
 
+const REPLAY_TIMEOUT_MS = 30_000;
+
+/**
+ * The Instant Replay clip of this tab, when recording is on. Never throws: a failed or missing
+ * recording must not stop the bug capture (the screenshot and form still work).
+ * @returns {Promise<object | null>} draft.recording
+ */
+async function requestReplayClip(tabId, onRecordingStage) {
+  // Instant Replay cannot be running (e.g. Chrome still runs the old extension version): the
+  // capture works exactly as without it, with no video message.
+  if (!replayAvailability(chrome).available) return null;
+  let timer;
+  try {
+    onRecordingStage?.('Saving');
+    const timeout = new Promise((resolve) => {
+      timer = setTimeout(() => resolve({ ok: true, result: { status: 'failed', message: 'Video could not be attached (saving took too long). You can still submit the bug with a screenshot.' } }), REPLAY_TIMEOUT_MS);
+    });
+    const response = await Promise.race([chrome.runtime.sendMessage({ target: 'background', type: 'replay:snapshot', tabId }), timeout]);
+    const result = response?.ok ? response.result : { status: 'failed', message: `Video could not be attached (${response?.error || 'no answer'}). You can still submit the bug with a screenshot.` };
+    return result && result.status !== 'none' ? result : null;
+  } catch (error) {
+    console.error('[BugSnap AI] Instant Replay clip request failed:', error);
+    return { status: 'failed', message: 'Video could not be attached. You can still submit the bug with a screenshot.' };
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 /**
  * @param {chrome.tabs.Tab} popupTab - The tab the popup was opened on.
+ * @param {{ onRecordingStage?: (label: string | null) => void }} [options]
  */
-export async function startCapture(popupTab) {
+export async function startCapture(popupTab, { onRecordingStage } = {}) {
   const tab = await readCurrentTab(popupTab.id);
   let pageInfo;
   try {
@@ -115,6 +145,8 @@ export async function startCapture(popupTab) {
   }
 
   const [jsErrors, environment] = await Promise.all([collectJsErrors(tab.id), readEnvironment(tab)]);
+  // After the screenshot: the last seconds of video, if Instant Replay is recording this tab.
+  const recording = await requestReplayClip(tab.id, onRecordingStage);
 
   const draft = {
     draftId: crypto.randomUUID(),
@@ -127,6 +159,8 @@ export async function startCapture(popupTab) {
     tab: { id: tab.id, windowId: tab.windowId, width: tab.width, height: tab.height },
     screenshot,
     jsErrors,
+    // { status: 'attached', clipId, durationMs, ... } | { status: 'failed' | 'other-tab', message } | null
+    recording,
   };
 
   try {

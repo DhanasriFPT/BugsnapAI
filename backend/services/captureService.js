@@ -1,7 +1,7 @@
 // Business logic for bug captures: validate, assign an ID, store, list, update, delete.
 import { randomUUID } from 'node:crypto';
 import { validateCaptureInput, validateCaptureUpdate } from '../validators/captureValidator.js';
-import { captureRepository, screenshotStore } from '../repositories/index.js';
+import { captureRepository, screenshotStore, recordingRepository, recordingStore } from '../repositories/index.js';
 import { CAPTURE_STATUS } from '../constants/captureStatus.js';
 import { AppError, NotFoundError } from '../utils/errors.js';
 
@@ -57,12 +57,19 @@ export async function updateCapture(id, input) {
 
 export async function deleteCapture(id) {
   assertValidId(id);
+  // The recording row is deleted with the capture (ON DELETE CASCADE); its file is removed below.
+  const recordingFile = (await recordingRepository.findByCaptureId(id))?.fileName ?? null;
   const fileName = await captureRepository.delete(id);
   if (!fileName) throw notFound(id);
   // The capture is already gone; a leftover image file should not fail the request.
   await screenshotStore.remove(fileName).catch((error) => {
     console.error(`[BugSnap AI] Could not delete screenshot for capture ${id}: ${error.code || error.message}`);
   });
+  if (recordingFile) {
+    await recordingStore.remove(recordingFile).catch((error) => {
+      console.error(`[BugSnap AI] Could not delete the recording of capture ${id}: ${error.code || error.message}`);
+    });
+  }
 }
 
 export async function getScreenshotFile(id) {

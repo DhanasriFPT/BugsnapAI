@@ -166,6 +166,18 @@
               <img id="screenshot-preview" alt="Screenshot of the page being reported" />
               <figcaption>Captured <time id="form-captured-at"></time></figcaption>
             </figure>
+
+            <section class="recording-card" id="recording-card" aria-labelledby="recording-heading" hidden>
+              <h2 id="recording-heading" class="section-heading">Screen recording</h2>
+              <div id="recording-attached" hidden>
+                <video id="recording-preview" controls muted playsinline preload="metadata"></video>
+                <p id="recording-summary" class="recording-summary"></p>
+                <p class="recording-note">Uploaded with the bug when you click Capture and Save. It shows everything that was on screen in that tab.</p>
+                <button type="button" class="btn btn-secondary btn-small" id="recording-remove-btn">Remove recording</button>
+              </div>
+              <p id="recording-removed" class="recording-summary" hidden>Recording removed. The bug will be saved without video.</p>
+              <p id="recording-problem" class="recording-problem" role="status" hidden></p>
+            </section>
           </aside>
         </div>
       </main>
@@ -227,6 +239,12 @@
             <section class="ev-section" id="ev-actual-section">
               <h2 class="ev-heading">Actual result</h2>
               <p id="ev-actual" class="ev-text"></p>
+            </section>
+
+            <section class="ev-section" id="ev-recording-section" hidden>
+              <h2 class="ev-heading">Screen recording</h2>
+              <p id="ev-recording-status" class="ev-text" role="status"></p>
+              <button type="button" class="btn btn-secondary btn-small" id="ev-recording-retry-btn" hidden>Retry upload</button>
             </section>
 
             <section class="ev-section">

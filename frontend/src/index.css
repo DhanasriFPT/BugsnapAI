@@ -3733,3 +3733,55 @@ a.cell-title:focus-visible {
 .qa-settings-row {
   display: contents;
 }
+
+/* Instant Replay screen recording (Bug details, evidence column) */
+.recording-frame {
+  position: relative;
+  padding: 12px;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius);
+  background: var(--color-surface-muted);
+}
+
+.recording-frame video {
+  display: block;
+  width: 100%;
+  max-height: 420px;
+  border-radius: 8px;
+  background: var(--color-navy);
+}
+
+.recording-loading {
+  margin: 8px 0 0;
+  color: var(--color-muted);
+}
+
+.recording-controls,
+.recording-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-top: 10px;
+}
+
+.recording-speed {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: var(--font-small);
+  color: var(--color-muted);
+}
+
+.recording-speed select {
+  padding: 4px 8px;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-sm);
+  background: var(--color-surface);
+  font: inherit;
+  color: var(--color-text);
+}
+
+.recording-info {
+  margin-top: 12px;
+}

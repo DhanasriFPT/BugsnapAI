@@ -3,6 +3,7 @@ import app from './app.js';
 import config from './config/env.js';
 import { pool, databaseLabel, checkDatabase, closePool } from './db/pool.js';
 import { pendingMigrations } from './db/migrator.js';
+import { scheduleRecordingRetention } from './services/recordingService.js';
 
 // The API starts even if the database is down, so /api/health can report it.
 async function reportDatabaseState() {
@@ -18,6 +19,7 @@ async function reportDatabaseState() {
     return;
   }
   console.log(`[BugSnap AI] Connected to PostgreSQL ${databaseLabel} (${database.latencyMs} ms).`);
+  scheduleRecordingRetention();
 }
 
 const server = app.listen(config.port, () => {

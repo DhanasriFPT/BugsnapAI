@@ -11,6 +11,8 @@ import { postgresQaTestCaseRepository } from './postgresQaTestCaseRepository.js'
 import { postgresQaAutomationRepository } from './postgresQaAutomationRepository.js';
 import { postgresQaAgentJobRepository } from './postgresQaAgentJobRepository.js';
 import { createFileScreenshotStore } from './fileScreenshotStore.js';
+import { postgresRecordingRepository } from './postgresRecordingRepository.js';
+import { createFileRecordingStore } from './fileRecordingStore.js';
 
 export const captureRepository = postgresCaptureRepository;
 export const reportRepository = postgresReportRepository;
@@ -24,3 +26,7 @@ export const qaAgentJobRepository = postgresQaAgentJobRepository;
 export const screenshotStore = createFileScreenshotStore(
   path.join(config.storage.uploadsDir, 'screenshots')
 );
+
+// Instant Replay screen recordings: metadata in PostgreSQL, videos as files.
+export const recordingRepository = postgresRecordingRepository;
+export const recordingStore = createFileRecordingStore(path.join(config.storage.uploadsDir, 'recordings'));

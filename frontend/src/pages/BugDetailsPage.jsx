@@ -26,6 +26,7 @@ import { describeLanguage, formatDateTime, hostnameOf, plural } from '../utils/f
 import StatusBadge from '../components/StatusBadge.jsx';
 import StateMessage from '../components/StateMessage.jsx';
 import Icon from '../components/Icon.jsx';
+import ScreenRecording from '../components/ScreenRecording.jsx';
 
 const BACK_LINKS = { '/': 'Dashboard', '/bugs': 'All Bugs', '/approved': 'Approved Reports' };
 
@@ -105,6 +106,8 @@ function EvidencePanel({ capture }) {
           </a>
         )}
       </section>
+
+      <ScreenRecording captureId={capture.id} recording={capture.recording} />
 
       <section className="evidence-block" aria-labelledby="info-heading">
         <h3 id="info-heading">Captured automatically</h3>

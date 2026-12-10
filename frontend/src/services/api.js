@@ -84,6 +84,11 @@ export async function fetchLatestReport(id, signal) {
 }
 
 // The API returns paths like /api/captures/<id>/screenshot; make them absolute.
+/** Deletes the Instant Replay screen recording of a bug (the bug itself is kept). */
+export function deleteRecording(id) {
+  return request(`/api/captures/${encodeURIComponent(id)}/recording`, { method: 'DELETE' });
+}
+
 export function toApiUrl(path) {
   return `${API_BASE_URL}${path}`;
 }

@@ -35,6 +35,55 @@
           <p id="restricted-notice" class="notice notice-warning" hidden></p>
         </section>
 
+        <section class="replay-card" id="replay-card" aria-labelledby="replay-heading" data-state="off">
+          <div class="replay-head">
+            <h2 id="replay-heading" class="section-title">Screen recording</h2>
+            <span id="replay-status" class="replay-status">Off</span>
+            <button id="replay-options-btn" class="link-btn" type="button" aria-expanded="false" aria-controls="replay-options">
+              Options
+            </button>
+          </div>
+
+          <p id="replay-active" class="replay-active" hidden>
+            <span class="rec-dot" aria-hidden="true"></span>
+            <span id="replay-active-text">Instant Replay Active - Last 30 Seconds</span>
+          </p>
+          <p id="replay-tab" class="replay-tab" hidden>Recording tab: <span id="replay-tab-title"></span></p>
+
+          <div class="replay-controls">
+            <button id="replay-enable-btn" class="btn btn-secondary btn-small" type="button">Enable Instant Replay</button>
+            <button id="replay-pause-btn" class="btn btn-secondary btn-small" type="button" hidden>Pause Recording</button>
+            <button id="replay-resume-btn" class="btn btn-secondary btn-small" type="button" hidden>Resume Recording</button>
+            <button id="replay-stop-btn" class="btn btn-secondary btn-small" type="button" hidden>Stop Recording</button>
+          </div>
+
+          <div class="replay-options" id="replay-options" hidden>
+            <label class="replay-field">
+              <span>Recording duration</span>
+              <select id="replay-duration">
+                <option value="15">Last 15 seconds</option>
+                <option value="30">Last 30 seconds</option>
+                <option value="60">Last 60 seconds</option>
+              </select>
+            </label>
+            <label class="replay-field">
+              <span>Quality</span>
+              <select id="replay-profile"></select>
+            </label>
+            <label class="replay-field">
+              <span>Do not record on these sites (one per line)</span>
+              <textarea id="replay-excluded" rows="3" spellcheck="false" placeholder="mail.example.com"></textarea>
+            </label>
+            <p class="replay-note">Video only, no audio. Kept in this browser and uploaded only with a bug you save.</p>
+            <button id="replay-save-options-btn" class="btn btn-secondary btn-small" type="button">Save options</button>
+          </div>
+
+          <p id="replay-privacy" class="replay-privacy">
+            Records everything shown in this tab, including passwords or personal data. Nothing is hidden automatically.
+          </p>
+          <p id="replay-message" class="replay-message" role="alert"></p>
+        </section>
+
         <div class="actions">
           <button id="capture-bug-btn" class="btn btn-primary" type="button" disabled>Capture Bug</button>
           <button id="open-dashboard-btn" class="btn btn-secondary" type="button">Open Dashboard</button>

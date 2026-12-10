@@ -720,3 +720,50 @@ textarea {
   margin-top: 4px;
   font-style: italic;
 }
+
+/* ---------- Screen recording (Instant Replay) ---------- */
+.recording-card {
+  margin-top: 16px;
+}
+
+.recording-card video {
+  display: block;
+  width: 100%;
+  max-height: 320px;
+  border: 1px solid var(--color-border);
+  border-radius: 8px;
+  background: var(--color-navy);
+}
+
+.recording-summary,
+.recording-note,
+.recording-problem {
+  margin: 8px 0 0;
+  font-size: 13px;
+  line-height: 1.4;
+}
+
+.recording-note {
+  color: var(--color-muted);
+}
+
+.recording-problem {
+  padding: 8px 10px;
+  border-left: 4px solid var(--color-warning);
+  border-radius: 6px;
+  background: var(--color-warning-soft);
+}
+
+.recording-card .btn,
+#ev-recording-retry-btn {
+  margin-top: 8px;
+}
+
+.btn-small {
+  padding: 6px 12px;
+  font-size: 13px;
+}
+
+#ev-recording-status.is-error {
+  color: var(--color-danger-text);
+}

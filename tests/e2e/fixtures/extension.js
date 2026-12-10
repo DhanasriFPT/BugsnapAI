@@ -15,6 +15,11 @@
 //   includeContentScripts    - keep the error-collecting content scripts (default: true)
 //   dashboardUrl / apiBaseUrl - override values in shared/config.js
 //                               (apiBaseUrl defaults to the test-only backend)
+//   allowTabCapture          - Instant Replay tests: let the copy use chrome.tabCapture without a
+//                               toolbar click. The copy gets a fixed manifest "key" (so its ID is
+//                               known before launch) and Chromium is started with
+//                               --allowlisted-extension-id=<that ID>. Recording itself is real.
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -31,6 +36,20 @@ export function readSourceManifest() {
   return JSON.parse(fs.readFileSync(path.join(EXTENSION_SOURCE, 'manifest.json'), 'utf8'));
 }
 
+// One RSA key per test run; the extension ID is derived from it the way Chrome does
+// (SHA-256 of the public key, first 32 hex digits mapped to the letters a-p).
+let tabCaptureKey = null;
+function getTabCaptureKey() {
+  if (!tabCaptureKey) {
+    const { publicKey } = crypto.generateKeyPairSync('rsa', { modulusLength: 2048 });
+    const der = publicKey.export({ type: 'spki', format: 'der' });
+    const hex = crypto.createHash('sha256').update(der).digest('hex').slice(0, 32);
+    const id = [...hex].map((digit) => String.fromCharCode(97 + parseInt(digit, 16))).join('');
+    tabCaptureKey = { key: der.toString('base64'), id };
+  }
+  return tabCaptureKey;
+}
+
 function createTestExtensionCopy(options) {
   const copyDir = fs.mkdtempSync(path.join(os.tmpdir(), 'bugsnap-ext-'));
   fs.cpSync(EXTENSION_SOURCE, copyDir, { recursive: true });
@@ -40,6 +59,7 @@ function createTestExtensionCopy(options) {
   manifest.permissions = options.permissions ?? [...new Set([...(manifest.permissions || []), 'tabs'])];
   manifest.host_permissions = options.hostPermissions;
   if (!options.includeContentScripts) delete manifest.content_scripts;
+  if (options.allowTabCapture) manifest.key = getTabCaptureKey().key;
   fs.writeFileSync(manifestPath, JSON.stringify(manifest, null, 2));
 
   if (options.dashboardUrl || options.apiBaseUrl) {
@@ -61,13 +81,14 @@ export const test = base.extend({
   extensionPermissions: [null, { option: true }],
   extensionHostPermissions: [['<all_urls>'], { option: true }],
   includeContentScripts: [true, { option: true }],
+  allowTabCapture: [false, { option: true }],
   // The extension copy opens the test dashboard, not your dev dashboard.
   dashboardUrl: [`${TEST_FRONTEND_URL}/`, { option: true }],
   // The extension copy always talks to the test-only backend.
   apiBaseUrl: [TEST_BACKEND_URL, { option: true }],
 
   context: async (
-    { extensionPermissions, extensionHostPermissions, includeContentScripts, dashboardUrl, apiBaseUrl },
+    { extensionPermissions, extensionHostPermissions, includeContentScripts, dashboardUrl, apiBaseUrl, allowTabCapture },
     use
   ) => {
     const extensionDir = createTestExtensionCopy({
@@ -76,11 +97,14 @@ export const test = base.extend({
       includeContentScripts,
       dashboardUrl,
       apiBaseUrl,
+      allowTabCapture,
     });
+    const args = [`--disable-extensions-except=${extensionDir}`, `--load-extension=${extensionDir}`];
+    if (allowTabCapture) args.push(`--allowlisted-extension-id=${getTabCaptureKey().id}`);
     const context = await chromium.launchPersistentContext('', {
       channel: 'chromium',
       viewport: { width: 1280, height: 800 },
-      args: [`--disable-extensions-except=${extensionDir}`, `--load-extension=${extensionDir}`],
+      args,
     });
     await use(context);
     await context.close();

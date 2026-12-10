@@ -20,6 +20,9 @@ function resolveDir(value, defaultDir) {
 }
 
 const maxScreenshotMb = Number(process.env.MAX_SCREENSHOT_MB) || 10;
+// Instant Replay screen recordings (WebM). 0 days = keep recordings until their bug is deleted.
+const maxRecordingMb = Math.min(Number(process.env.MAX_RECORDING_MB) || 50, 500);
+const recordingRetentionDays = Math.max(0, Math.floor(Number(process.env.RECORDING_RETENTION_DAYS) || 0));
 
 // "critical:Highest,high:High" → { critical: 'Highest', high: 'High' }
 function parseSeverityPriorityMap(value) {
@@ -151,6 +154,9 @@ const config = {
 
   maxScreenshotMb,
   maxScreenshotBytes: maxScreenshotMb * 1024 * 1024,
+  maxRecordingMb,
+  maxRecordingBytes: maxRecordingMb * 1024 * 1024,
+  recordingRetentionDays,
 };
 
 export default config;

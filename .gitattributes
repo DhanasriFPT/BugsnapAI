@@ -1,0 +1,3 @@
+# Applied migrations are checksummed byte for byte: keep them LF on every OS,
+# otherwise core.autocrlf rewrites them on checkout and the migrator refuses to run.
+backend/db/migrations/*.sql text eol=lf

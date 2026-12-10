@@ -6,6 +6,7 @@ import { saveCapture, getCapture, toApiUrl, ApiError } from '../shared/apiClient
 import { getEnvironmentInfo } from '../shared/environment.js';
 import { validateBugForm } from './formValidation.js';
 import { buildSuggestions } from './suggestions.js';
+import { createRecordingAttachment } from './recordingAttachment.js';
 
 const params = new URLSearchParams(window.location.search);
 const draftId = params.get('draft');
@@ -27,6 +28,8 @@ let draft = null;
 let environment = null;
 let originalTabId = null;
 let isSaving = false;
+// Instant Replay video for this draft (preview, remove, upload after save).
+let recordingAttachment = null;
 
 // ---------- Helpers ----------
 
@@ -209,6 +212,8 @@ function renderForm() {
   renderPageInfo();
   renderErrorPreview();
   applySuggestions();
+  recordingAttachment = createRecordingAttachment(draft.recording ?? null);
+  recordingAttachment.render().catch((error) => console.error('[BugSnap AI] Recording preview failed:', error));
   showView('form');
   $('bug-title').focus();
 }
@@ -275,6 +280,8 @@ async function handleSubmit(event) {
     // Reloading the page now shows the saved evidence instead of an expired draft.
     window.history.replaceState(null, '', `?capture=${saved.id}`);
     renderEvidence(saved);
+    // The bug is saved; the video follows. A failed upload is shown with Retry and never undoes the save.
+    recordingAttachment?.upload(saved.id);
   } catch (error) {
     console.error('[BugSnap AI] Save failed:', error);
     if (error instanceof ApiError && error.details.length > 0) {
@@ -295,6 +302,7 @@ async function handleSubmit(event) {
 async function handleCancel() {
   if (isSaving) return;
   await deleteDraft(draftId).catch(() => {});
+  await recordingAttachment?.discard();
   await closeThisTab();
 }
 

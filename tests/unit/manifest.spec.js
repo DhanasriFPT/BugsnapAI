@@ -19,12 +19,15 @@ test.describe('Extension manifest', () => {
 
   test('requests only the permissions it needs', () => {
     // activeTab: screenshot + tab info after a toolbar click; storage: hand screenshot to the form.
-    expect(manifest.permissions).toEqual(['activeTab', 'storage']);
+    // tabCapture + offscreen: Instant Replay (recording starts only after the user clicks
+    // Enable Instant Replay in the popup; the video is recorded in an offscreen document).
+    expect(manifest.permissions).toEqual(['activeTab', 'storage', 'tabCapture', 'offscreen']);
+    expect(manifest.permissions).not.toContain('tabs');
     expect(manifest.host_permissions).toBeUndefined();
   });
 
-  test('error collection runs only on websites, top frame, from page start', () => {
-    expect(manifest.content_scripts).toHaveLength(2);
+  test('content scripts run only on websites, top frame, from page start', () => {
+    expect(manifest.content_scripts).toHaveLength(3);
     for (const script of manifest.content_scripts) {
       expect(script.matches).toEqual(['http://*/*', 'https://*/*']);
       expect(script.run_at).toBe('document_start');
@@ -32,6 +35,15 @@ test.describe('Extension manifest', () => {
     }
     const collector = manifest.content_scripts.find((s) => s.js.includes('content/error-collector.js'));
     expect(collector.world).toBe('MAIN');
+    // The Instant Replay guard only reports the page URL (excluded domains); it is idle
+    // unless recording is on.
+    const guard = manifest.content_scripts.find((s) => s.js.includes('content/replay-guard.js'));
+    expect(guard).toBeTruthy();
+    expect(guard.world).toBeUndefined();
+  });
+
+  test('declares the offscreen recorder page', () => {
+    expect(fs.existsSync(path.join(EXTENSION_SOURCE, 'offscreen/recorder.html'))).toBe(true);
   });
 
   test('every referenced file exists', () => {

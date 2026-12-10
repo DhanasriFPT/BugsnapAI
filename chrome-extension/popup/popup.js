@@ -4,6 +4,7 @@
 import { DASHBOARD_URL } from '../shared/config.js';
 import { getPageAccess } from './urlUtils.js';
 import { startCapture } from './captureFlow.js';
+import { initReplayPanel } from './replayPanel.js';
 
 // How long to wait for a loading page before giving up on auto-refreshing.
 const PAGE_LOAD_TIMEOUT_MS = 15_000;
@@ -33,6 +34,8 @@ const hasTabAccessPermission = (runningManifest.permissions || []).some(
 
 // The tab the popup was opened on.
 let activeTab = null;
+// Screen recording (Instant Replay) section.
+let replayPanel = null;
 
 // ---------- Rendering helpers ----------
 
@@ -167,7 +170,7 @@ async function handleCaptureClick() {
   showMessage('');
 
   try {
-    await startCapture(activeTab);
+    await startCapture(activeTab, { onRecordingStage: (label) => replayPanel?.setTransient(label) });
     // The capture form is open in a new tab; the popup is no longer needed.
     window.close();
   } catch (error) {
@@ -176,6 +179,7 @@ async function handleCaptureClick() {
   } finally {
     button.disabled = false;
     button.textContent = 'Capture Bug';
+    replayPanel?.setTransient(null);
   }
 }
 
@@ -238,6 +242,7 @@ function init() {
   elements.captureButton.addEventListener('click', handleCaptureClick);
   elements.dashboardButton.addEventListener('click', handleOpenDashboardClick);
   elements.settingsButton.addEventListener('click', handleSettingsClick);
+  replayPanel = initReplayPanel({ getActiveTab: () => activeTab });
 
   detectActiveTab();
 }

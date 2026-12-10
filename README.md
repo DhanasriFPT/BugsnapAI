@@ -195,6 +195,7 @@ then run `npm run db:migrate`.
 | `jira_oauth_states` | Pending **Connect Jira** attempts | Only the SHA-256 hash of the OAuth state is stored; expires after 10 minutes; deleted when used; the return path must be a dashboard path |
 | `flowpilot_submissions` | The link between a report version and the FlowPilot Bug work item created from it: status, work-item ID/key/URL, priority sent, tracking label, attachment result, last error, attempts, `submitted_at`. Nothing secret | References `captures` and `reports` (deleted with them); **one row per report** (unique `report_id`), so a report can't create two work items; status pending/created/failed/unknown; priority LOW…CRITICAL; a created row always has the work-item ID, key, URL and submission time |
 | `jira_submissions` | (Hidden Jira edition) The link between a report version and the Jira issue created from it: status, Jira issue ID/key/URL, tracking label, attachment result, last error, attempts, `submitted_at` | References `captures` and `reports` (deleted with them); **one row per report** (unique `report_id`) so a report can't create two issues; status pending/created/failed/unknown; a created row always has the issue ID, key, https URL and submission time |
+| `capture_recordings` | The Instant Replay screen recording of a capture (migration 012): file name, `video/webm`, size, duration, width/height, codec, recorded from/until, processing status, `created_by`, `created_at` | References `captures` (deleted with it); **one recording per capture** (unique `capture_id`); file name unique; size > 0; duration 1 ms – 10 min; status `ready` |
 | `schema_migrations` | Which migration files have been applied | A changed migration file is refused; add a new numbered file instead |
 
 ---
@@ -241,6 +242,8 @@ cp frontend/.env.example frontend/.env     # optional
 | `FLOWPILOT_EMAIL` `FLOWPILOT_PASSWORD` | backend | Sign-in of the "BugSnap AI Bot" FlowPilot account. **Secret**: only in `backend/.env`. The email must use a normal domain (FlowPilot rejects `.test`, `.local`, …) |
 | `FLOWPILOT_PROJECT_KEY`   | backend  | Target project key (default `BUGSNAP`)                       |
 | `FLOWPILOT_TIMEOUT_MS`, `FLOWPILOT_LOGIN_COOLDOWN_MS` | backend | Request timeout (15000) and the pause after FlowPilot rejects the sign-in (60000) |
+| `MAX_RECORDING_MB`        | backend  | Largest accepted Instant Replay video upload (default `50`, at most `500`) |
+| `RECORDING_RETENTION_DAYS` | backend | Delete screen recordings older than this many days; the bug itself is kept (default `0` = keep) |
 | `VITE_API_BASE_URL`       | frontend | Backend URL used by the dashboard                            |
 | `VITE_ENABLE_JIRA`        | frontend | `true` shows the hidden Atlassian Jira screens (default: hidden) |
 
@@ -309,6 +312,10 @@ any website tabs** you want to capture errors from (see Limitations below).
 | PUT  | `/api/captures/:id` | Update `title`, `description`, `expectedResult`, `actualResult` and/or `status` (send only what changes). Evidence fields (page, screenshot, environment, errors, times) are read-only and rejected |
 | DELETE | `/api/captures/:id` | Delete a capture and its screenshot. Returns `204` |
 | GET  | `/api/captures/:id/screenshot` | The screenshot image |
+| POST | `/api/captures/:id/recording` | Attach the Instant Replay video. Body: the raw WebM (`Content-Type: video/webm`), headers `X-Recording-Duration-Ms` (required if the file has no duration), optional `X-Recording-Started-At`, `X-Recording-Ended-At` (ISO 8601), `X-Recording-Width`, `X-Recording-Height`. Returns `201` with the recording metadata. Errors: `415` `RECORDING_TYPE_NOT_SUPPORTED`, `400` `RECORDING_EMPTY` or invalid headers, `413` `RECORDING_TOO_LARGE`, `422` `RECORDING_INVALID` (not a complete WebM video), `409` `RECORDING_EXISTS`, `404` unknown capture |
+| GET  | `/api/captures/:id/recording` | The recording metadata (`404` if the bug has none): `id`, `captureId`, `mimeType`, `sizeBytes`, `durationMs`, `width`, `height`, `codec`, `recordedFrom`, `recordedUntil`, `processingStatus`, `createdBy`, `createdAt`, `url`, `downloadUrl`. Also included as `recording` (or `null`) in the capture returned by `GET`, `POST` and `PUT /api/captures[/:id]` |
+| GET  | `/api/captures/:id/recording/video` | Streams the WebM video with HTTP Range support (seeking). `?download=1` downloads it as `bugsnap-recording-<capture id>.webm` |
+| DELETE | `/api/captures/:id/recording` | Delete the recording (row and file). The bug is kept. Returns `204` |
 | POST | `/api/captures/:id/analyze` | Run the AI analysis. Returns `201` with the new draft report and sets the capture to `analyzed` |
 | GET  | `/api/captures/:id/report` | The newest report of a capture (`404` `REPORT_NOT_FOUND` if never analyzed): `report` = original AI draft, `review` = edited version (or `null`), `status`, `revision` |
 | PUT  | `/api/captures/:id/report` | Save the reviewer's edits: `{ "revision": n, "report": { title, description, reproductionSteps, expectedResult, actualResult, severity, priority, observedEvidence, possibleCauses } }`. Status becomes `reviewed` |
@@ -997,13 +1004,75 @@ The automated tests use a fake Jira. Before relying on the integration, run this
   Labels field, the user is asked to check Jira and confirm before retrying.
 - The screenshot is not redacted (it is an image); the form warns before attaching it.
 
+### Instant Replay (screen recording)
+
+Instant Replay keeps the last **15, 30 or 60 seconds** of one browser tab, so a bug comes with a
+video of what led up to it.
+
+1. Open the page to test, click the BugSnap AI icon and, under **Screen recording**, choose the
+   length (options: length, quality profile, excluded sites) and click **Enable Instant Replay**.
+   The popup shows **Instant Replay Active - Last 30 Seconds** and the toolbar icon shows `REC`.
+2. Use the page. **Pause Recording** / **Resume Recording** / **Stop Recording** are in the popup.
+   Stop deletes everything buffered.
+3. Click **Capture Bug**. The capture form shows the clip (play it, or **Remove recording**).
+4. Click **Capture and Save**. The bug and screenshot are saved first; then the video is uploaded
+   and the form says **Recording saved successfully (N s of video)**. If the upload fails, the bug
+   stays saved with its screenshot and **Retry upload** appears.
+5. In the dashboard, **Bug details → Evidence → Screen Recording** plays the video (−5 s / +5 s,
+   speed, fullscreen, download, delete).
+
+**How it works.** The popup asks Chrome for a stream of the tab (`chrome.tabCapture`, which needs
+your click on the icon). An offscreen document (`offscreen/recorder.html`) records it with
+`MediaRecorder` (WebM, VP8 preferred, video only, no audio): **one encoder**, restarted every N/3
+seconds so the buffer is a list of short, complete segments. Old segments are dropped. On
+**Capture Bug** the newest segments covering N seconds are joined into one WebM without
+re-encoding (`shared/replay/webmConcat.js`), the duration is written into the file, and the clip
+is checked by loading it into a `<video>` element. Only a playable video is attached. The clip is
+handed to the capture form through the extension's IndexedDB (deleted after upload, cancel, or
+one hour). The backend checks the WebM structure again before storing it.
+
+| Profile | Resolution | Frame rate | Bitrate |
+|---|---|---|---|
+| Standard (default) | up to 1280×720 | 15 fps | 1 Mbit/s |
+| Low | up to 854×480 | 10 fps | 0.5 Mbit/s |
+
+**Privacy.** Tab recording captures the **pixels** of the page: everything shown in the tab is
+recorded, including passwords, personal data or confidential information on screen. **Nothing is
+hidden or blurred automatically.** Pause recording (or add the site to **Excluded sites**) before
+showing sensitive data. On an excluded site, recording pauses automatically and resumes when the
+tab leaves it; Instant Replay cannot be started on one. Excluded-site detection uses the page
+address only, and a few frames of the new page may be recorded before the pause takes effect.
+The video stays in this browser and is uploaded **only** when you save a bug with it attached.
+Only the chosen tab is recorded (not other tabs, windows or the desktop), and never audio.
+
+**Limitations.**
+- Chrome 116 or newer (needs `chrome.tabCapture.getMediaStreamId` and offscreen documents). Other
+  browsers show "Instant Replay is not available in this browser".
+- One tab at a time. A capture from a different tab is saved without video (the form says why).
+- Recording stops when the recorded tab is closed, when Chrome ends the capture, or when the
+  extension is reloaded/updated ("Instant Replay stopped because the extension was restarted…").
+  The buffered video is lost then; enable Instant Replay again.
+- Pages Chrome does not allow extensions to capture (`chrome://` pages, the Web Store) cannot be
+  recorded.
+- The clip covers between N and N + N/3 seconds (less if less was recorded, which the form says).
+  Paused time is not in the video.
+- Tab capture sends a frame only when the page changes; a still page shows as a still frame for
+  that time.
+- Recording costs CPU. Measured on the development machine (8 logical cores) with a worst-case
+  page repainting every 33 ms: Standard about +6 % of total CPU, Low about +1–5 %. A buffered
+  30-second Standard clip of that page took about 3.5 MB of memory.
+- BugSnap AI has no user accounts, so recordings — like screenshots — can be read and deleted by
+  anyone who can reach the backend API. Run the backend only on a trusted network.
+
 ### Permissions and why
 
 | Permission | Why | Chrome install warning |
 |---|---|---|
 | `activeTab` | Read the current tab's title/URL and take its screenshot, only after you click the BugSnap AI icon | none |
 | `storage` | Pass the screenshot from the popup to the capture form (`chrome.storage.session`: memory only, cleared when Chrome closes, unreadable by websites) | none |
-| Content scripts on `http://*/*`, `https://*/*` | Record JavaScript errors from the moment a page starts loading, so errors that happened *before* you clicked Capture are included | "Read and change all your data on all websites" |
+| `tabCapture` | Instant Replay: get a video stream of the current tab. Chrome allows it only after you click the BugSnap AI icon on that tab | — |
+| `offscreen` | Instant Replay: run the recorder in a hidden extension page (Manifest V3 service workers cannot record video and can be stopped at any time) | none |
+| Content scripts on `http://*/*`, `https://*/*` | Record JavaScript errors from the moment a page starts loading, so errors that happened *before* you clicked Capture are included. `content/replay-guard.js` reports the page address to BugSnap AI **only while Instant Replay is on**, so recording can pause on excluded sites | "Read and change all your data on all websites" |
 
 No `host_permissions`, cookies, scripting, history or network permissions are requested.
 
@@ -1046,6 +1115,10 @@ A website could fake extra error entries, because the error events pass through 
 - **Capture details** are rows in the PostgreSQL `captures` table.
 - **Screenshots** are files in `backend/uploads/screenshots/<capture id>.png` (git-ignored); the
   database stores only the file name. Deleting a capture deletes both.
+- **Screen recordings** are files in `backend/uploads/recordings/<recording id>.webm` with a row in
+  `capture_recordings`. Deleting the bug or the recording deletes the file. While recording, the
+  buffer lives only in the extension's offscreen page (memory); a captured clip waits in the
+  extension's IndexedDB until it is uploaded, cancelled or one hour old.
 - **Old Milestone 3-4 captures** (`backend/data/captures/*.json`) are copied into PostgreSQL with
   `npm run db:import-files`, keeping their IDs, statuses, timestamps and screenshot files. The JSON
   files are left in place; delete `backend/data` yourself once the dashboard shows your captures.
@@ -1055,6 +1128,7 @@ A website could fake extra error entries, because the error events pass through 
 | Symptom | Cause | Fix |
 |---|---|---|
 | Popup shows an old version number, "URL not available", or "missing permission… click Reload" | Chrome only re-reads `manifest.json` when the extension is reloaded | `chrome://extensions` → ↻ **Reload** BugSnap AI |
+| Popup **Screen recording** shows **Reload needed** | Chrome is still running the previous manifest (without `tabCapture`/`offscreen`). The browser's page reload (F5) on `chrome://extensions` does **not** reload extensions | Click the ↻ on the **BugSnap AI card** in `chrome://extensions`, then reopen the popup. If it still says Reload needed (or the page shows an error for BugSnap AI), click **Remove** and **Load unpacked** → `chrome-extension` again |
 | Capture form says error collection "was not active on this page" | The tab was opened before the extension was installed/reloaded | Reload the website tab, reproduce the bug, capture again |
 | Dashboard badge says "Database unavailable", or the API answers 503 | The local PostgreSQL server is not running (e.g. after a restart) | `npm run db:start`, then check `npm run db:status` |
 | Backend log says "migration(s) pending" | New migration files | `npm run db:migrate` |

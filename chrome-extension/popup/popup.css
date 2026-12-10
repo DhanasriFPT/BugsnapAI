@@ -267,3 +267,182 @@ button {
   text-align: center;
   color: var(--color-muted);
 }
+
+/* ---------- Screen recording (Instant Replay) ---------- */
+.replay-card {
+  margin-top: 10px;
+  padding: 8px 12px;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius);
+  background: var(--color-background);
+}
+
+.replay-card[data-state='recording'] {
+  border-color: var(--color-danger);
+}
+
+.replay-head {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+}
+
+.replay-head .link-btn {
+  margin-left: auto;
+  padding: 0;
+  border: 0;
+  background: none;
+  font: inherit;
+  font-size: var(--font-small);
+  color: var(--color-primary);
+  cursor: pointer;
+}
+
+.replay-head .link-btn:hover,
+.replay-head .link-btn[aria-expanded='true'] {
+  text-decoration: underline;
+}
+
+.replay-head .link-btn:focus-visible {
+  outline: 2px solid var(--color-primary);
+  outline-offset: 2px;
+}
+
+.replay-head .section-title {
+  margin-bottom: 4px;
+}
+
+.replay-status {
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: var(--color-surface-muted);
+  font-size: var(--font-small);
+  font-weight: 600;
+  color: var(--color-muted);
+}
+
+.replay-card[data-state='recording'] .replay-status {
+  background: var(--color-danger-soft);
+  color: var(--color-danger);
+}
+
+.replay-card[data-state='failed'] .replay-status {
+  background: var(--color-danger-soft);
+  color: var(--color-danger);
+}
+
+.replay-active {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0;
+  font-size: var(--font-small);
+  font-weight: 600;
+  line-height: 1.3;
+  color: var(--color-danger);
+}
+
+/* "hidden" must win over display:flex: the line must never show while not recording. */
+.replay-active[hidden] {
+  display: none;
+}
+
+.rec-dot {
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: var(--color-danger);
+  animation: rec-pulse 1.2s ease-in-out infinite;
+}
+
+@keyframes rec-pulse {
+  50% {
+    opacity: 0.35;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .rec-dot {
+    animation: none;
+  }
+}
+
+.replay-tab {
+  overflow: hidden;
+  margin: 0 0 4px;
+  line-height: 1.3;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  font-size: var(--font-small);
+  color: var(--color-muted);
+}
+
+.replay-controls {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 6px;
+}
+
+.replay-controls #replay-enable-btn {
+  grid-column: 1 / -1;
+}
+
+.btn-small {
+  padding: 6px 10px;
+  font-size: var(--font-small);
+}
+
+.replay-options {
+  margin-top: 8px;
+  font-size: var(--font-small);
+}
+
+.replay-options {
+  padding-top: 2px;
+}
+
+.replay-note {
+  margin: 8px 0 0;
+  color: var(--color-muted);
+}
+
+.replay-field {
+  display: grid;
+  gap: 4px;
+  margin-top: 8px;
+}
+
+.replay-field select,
+.replay-field textarea {
+  width: 100%;
+  padding: 6px 8px;
+  border: 1px solid var(--color-border-strong);
+  border-radius: var(--radius-sm);
+  font: inherit;
+  background: var(--color-white);
+}
+
+.replay-options .btn {
+  margin-top: 8px;
+}
+
+.replay-privacy {
+  margin: 4px 0 0;
+  font-size: 12px;
+  line-height: 1.35;
+  color: var(--color-muted);
+}
+
+.replay-message {
+  margin: 4px 0 0;
+  font-size: var(--font-small);
+  line-height: 1.4;
+}
+
+.replay-message:empty {
+  display: none;
+}
+
+.replay-message.is-error {
+  color: var(--color-danger);
+}
