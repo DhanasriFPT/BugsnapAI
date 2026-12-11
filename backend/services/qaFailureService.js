@@ -155,6 +155,7 @@ export async function analyzeFailure(runId, resultId) {
           systemInstruction: SYSTEM_INSTRUCTION,
           prompt: buildAnalysisPrompt(context),
           responseSchema: ANALYSIS_SCHEMA,
+          timeoutMs: config.qaAgent.aiTimeoutMs,
           image: screenshot ? { mimeType: 'image/png', base64: screenshot.toString('base64') } : undefined,
         });
         analysis = validateAnalysis(ai.text, { available, signals });
@@ -245,7 +246,11 @@ function buildCaptureInput({ run, result, testCase, analysis, screenshot }) {
 }
 
 /** POST /api/qa-agent/runs/:id/results/:resultId/defect { override? } */
-export async function createDefect(runId, resultId, body) {
+/**
+ * POST /api/qa-agent/runs/:id/results/:resultId/defect
+ * @param {object} [internal] createdBy "agent" when the fully automatic agent creates it (never from a request)
+ */
+export async function createDefect(runId, resultId, body, { createdBy = 'person' } = {}) {
   const request = validateDefectRequest(body);
   const { run, result, testCase } = await loadFailure(runId, resultId);
   if (!result.testCaseId) throw new AppError(409, 'The test case of this result was deleted.', undefined, { code: 'TEST_CASE_DELETED' });
@@ -275,6 +280,7 @@ export async function createDefect(runId, resultId, body) {
           captureId: earlier.captureId,
           signature,
           linkedExisting: true,
+          createdBy,
         });
         return { defect: { ...linked, captureStatus: earlier.captureStatus }, created: false };
       }
@@ -290,8 +296,9 @@ export async function createDefect(runId, resultId, body) {
         captureId: capture.id,
         signature,
         linkedExisting: false,
+        createdBy,
       });
-      console.log(`[BugSnap AI] QA Agent created bug capture ${capture.id} for ${result.caseKey} in ${run.runKey}.`);
+      console.log(`[BugSnap AI] QA Agent created bug capture ${capture.id} for ${result.caseKey} in ${run.runKey}${createdBy === 'agent' ? ' (automatically)' : ''}.`);
       return { defect: { ...defect, captureStatus: capture.status }, created: true };
     },
     { name: 'qa-defect', busyMessage: 'A bug is already being created for this test case. Please wait.' }

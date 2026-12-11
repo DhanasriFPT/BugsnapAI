@@ -16,7 +16,7 @@ import Icon from '../../components/Icon.jsx';
 import StateMessage from '../../components/StateMessage.jsx';
 import ConfirmDialog from '../../components/ConfirmDialog.jsx';
 import TestCaseFields, { bodyFromForm, formFromTestCase, testCaseErrorsOf } from '../../components/qa/TestCaseFields.jsx';
-import { CaseStatusBadge, DestructiveBadge, PriorityBadge, ReviewBadge } from '../../components/qa/TestCaseBadges.jsx';
+import { AgentApprovedBadge, CaseStatusBadge, DestructiveBadge, PriorityBadge, ReviewBadge } from '../../components/qa/TestCaseBadges.jsx';
 import {
   AUTOMATION_STATUS_LABELS,
   FEASIBILITY_LABELS,
@@ -191,6 +191,7 @@ function QaTestCaseDetailPage() {
           <CaseStatusBadge status={testCase.status} />
           <PriorityBadge priority={testCase.priority} />
           <ReviewBadge testCase={testCase} />
+          <AgentApprovedBadge testCase={testCase} />
           <DestructiveBadge testCase={testCase} />
           <span className="pill">{testCase.source === 'ai' ? 'AI generated' : 'Edited'}</span>
         </div>

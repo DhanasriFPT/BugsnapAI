@@ -170,3 +170,12 @@ export const COMMIT_TRIGGER_STATUS_LABELS = {
   failed: 'Failed',
 };
 export const ACTIVE_COMMIT_TRIGGER_STATUSES = ['received', 'analysing', 'waiting', 'running'];
+
+/** Agent runs (Live Execution Monitor and the commit panel). */
+export const AGENT_JOB_STATUS_LABELS = { running: 'Working', waiting: 'Waiting for you', completed: 'Completed', failed: 'Failed', cancelled: 'Cancelled', interrupted: 'Interrupted' };
+export const AGENT_JOB_STATUS_TONE = { running: 'pill-warn', waiting: 'pill-confidence-medium', completed: 'pill-good', failed: 'pill-bad', cancelled: '', interrupted: 'pill-bad' };
+// A fully automatic run waiting for the AI rate limit / quota waits for the provider, not for a person.
+// (An agent run has waitingFor.reason; the agent run summary on a commit trigger has aiQuotaResumeAt.)
+export const isWaitingForAiQuota = (job) => job?.status === 'waiting' && (job.waitingFor?.reason === 'ai_quota' || Boolean(job.aiQuotaResumeAt));
+export const agentJobStatusLabel = (job) => (isWaitingForAiQuota(job) ? 'Waiting for AI quota' : AGENT_JOB_STATUS_LABELS[job.status] ?? job.status);
+export const agentJobStatusTone = (job) => (isWaitingForAiQuota(job) ? 'pill-warn' : AGENT_JOB_STATUS_TONE[job.status] ?? '');

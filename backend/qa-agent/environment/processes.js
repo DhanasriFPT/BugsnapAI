@@ -69,8 +69,8 @@ export function killTree(child) {
  * Runs a supervised node program to completion with a time limit.
  * @returns {Promise<{ code: number|null, timedOut: boolean, log: string }>}
  */
-export function runToCompletion({ script, args = [], cwd, env, timeoutMs, onStart }) {
-  const log = createLog();
+export function runToCompletion({ script, args = [], cwd, env, timeoutMs, onStart, logMax }) {
+  const log = createLog(logMax);
   return new Promise((resolve) => {
     const child = startSupervised({ script, args, cwd, env, log });
     onStart?.(child);

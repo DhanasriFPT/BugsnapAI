@@ -2,7 +2,7 @@
 // detection, the context sent to the AI (redaction) and the CSV / Excel exports.
 import { test, expect } from '@playwright/test';
 import ExcelJS from '../../backend/node_modules/exceljs/excel.js';
-import { validateGeneration, validateRegeneration } from '../../backend/qa-agent/testGenerator/schema.js';
+import { GENERATE_SCHEMA, REGENERATE_SCHEMA, validateGeneration, validateRegeneration } from '../../backend/qa-agent/testGenerator/schema.js';
 import {
   allowedRefsOf,
   assessFeatureForGeneration,
@@ -240,5 +240,13 @@ test.describe('QA Agent test case export', () => {
     expect(typeof title).toBe('string');
     const summary = JSON.stringify(workbook.getWorksheet('Summary').getSheetValues());
     expect(summary).toContain('status=approved');
+  });
+
+  test('QG-U15: the schemas sent to Gemini carry no size limits (it rejects them as too complex); limits are in the descriptions', () => {
+    for (const schema of [GENERATE_SCHEMA, REGENERATE_SCHEMA]) {
+      const json = JSON.stringify(schema);
+      expect(json).not.toMatch(/maxItems|maxLength/);
+      expect(json).toContain('At most 40 items.');
+    }
   });
 });

@@ -5,6 +5,7 @@ import { pool, databaseLabel, checkDatabase, closePool } from './db/pool.js';
 import { pendingMigrations } from './db/migrator.js';
 import { scheduleRecordingRetention } from './services/recordingService.js';
 import { recoverCommitTriggers } from './services/qaCommitTriggerService.js';
+import { resumeAgentRunsWaitingForAi } from './services/qaAgentService.js';
 
 // The API starts even if the database is down, so /api/health can report it.
 async function reportDatabaseState() {
@@ -22,6 +23,7 @@ async function reportDatabaseState() {
   console.log(`[BugSnap AI] Connected to PostgreSQL ${databaseLabel} (${database.latencyMs} ms).`);
   scheduleRecordingRetention();
   recoverCommitTriggers().catch((error) => console.error(`[BugSnap AI] Could not check commit triggers: ${error.message}`));
+  resumeAgentRunsWaitingForAi().catch((error) => console.error(`[BugSnap AI] Could not check agent runs waiting for the AI quota: ${error.message}`));
 }
 
 const server = app.listen(config.port, () => {

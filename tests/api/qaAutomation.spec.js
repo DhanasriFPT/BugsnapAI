@@ -489,7 +489,8 @@ test.describe('QA Agent automation and runs API', () => {
     expect(stage(await (await request.get(`/api/qa-agent/agent/jobs/${second.id}`)).json(), 'approve').status).toBe('cancelled');
   });
 
-  test('QA-A14: a commit runs the approved, automated tests of features it shares a file with, and nothing else', async ({ request }) => {
+  test('QA-A14: a commit runs the approved, automated tests of features it shares a file with, then the whole pipeline for itself without a person', async ({ request }) => {
+    test.setTimeout(480_000);
     // A feature about a file that commit 6db45bf changed, with approved and automated test cases.
     const feature = await (
       await request.post('/api/qa-agent/features', {
@@ -544,9 +545,60 @@ test.describe('QA Agent automation and runs API', () => {
     const run = await (await request.get(`/api/qa-agent/runs/${done.run.id}`)).json();
     expect(run).toMatchObject({ executedBy: 'Commit hook', testSuite: expect.stringMatching(/^Commit 6db45bf/) });
     expect(run.results.map((r) => r.caseKey)).toEqual([loads.caseKey]);
+    // Fully automatic mode (QA_AGENT_AUTONOMOUS=true on this backend). The message has no "Acceptance:"
+    // section, so the agent run's first stage infers the requirements from the diff with the AI.
+    expect(done.agentJob).toMatchObject({ jobKey: expect.stringMatching(/^AGENT-/) });
+    expect(done.agentNote).toContain('the agent infers the requirements from the code change with the AI first');
+    expect(done.agentNote).toContain('infers the requirements, generates, approves, automates and runs the test cases');
+
+    let job;
+    await expect
+      .poll(
+        async () => {
+          job = await (await request.get(`/api/qa-agent/agent/jobs/${done.agentJob.id}`)).json();
+          return job.status;
+        },
+        { timeout: 300_000, intervals: [2000] }
+      )
+      .toMatch(/^(completed|failed|cancelled|interrupted|waiting)$/);
+    const stage = (key) => job.stages.find((s) => s.key === key);
+    expect(job.status, JSON.stringify(job.stages.map((s) => [s.key, s.status, s.message]))).toBe('completed');
+    expect(job.options).toMatchObject({ autonomous: true, executedBy: 'Commit hook', inferFromCommit: { commit: trigger.commit, shortSha: '6db45bf' } });
+    expect(job.stages[0]).toMatchObject({ key: 'infer', status: 'done' });
+    expect(stage('infer').message).toContain('2 acceptance criteria inferred by the AI from the code change (medium confidence, not verified by a person)');
+
+    // The inferred requirements are labelled as unverified.
     const commitFeature = await (await request.get(`/api/qa-agent/features/${done.feature.id}`)).json();
-    expect(commitFeature).toMatchObject({ source: 'git_commit', gitRef: { commit: trigger.commit } });
-    expect(commitFeature.missingRequirements.length).toBeGreaterThan(0);
+    expect(commitFeature).toMatchObject({ source: 'git_commit', gitRef: { commit: trigger.commit }, requirementsSource: 'ai_inferred' });
+    expect(commitFeature.acceptanceCriteria.map((c) => c.id)).toEqual(['AC-1', 'AC-2']);
+    expect(commitFeature.requirements).toMatch(/^AI-inferred from commit 6db45bf, not verified by a person/);
+    expect(commitFeature.missingRequirements.join(' ')).toContain('inferred by the AI');
+    // No stage waited for a person.
+    expect(job.stages.filter((s) => s.status === 'waiting')).toEqual([]);
+    expect(stage('approve').message).toContain('approved automatically by the agent, not reviewed by a person');
+
+    const ownCases = (await (await request.get(`/api/qa-agent/test-cases?featureId=${commitFeature.id}`)).json()).testCases;
+    const ownAutomatable = ownCases.filter((c) => c.automationFeasibility === 'automatable');
+    expect(ownAutomatable.length).toBe(2);
+    for (const c of ownCases) expect(c).toMatchObject({ status: 'approved', approvedBy: 'agent' });
+
+    // One check passes, one fails; the failure is analysed as a product defect and a bug is created.
+    expect(stage('execute').message).toMatch(/1 passed, 1 failed/);
+    expect(stage('defects').message).toContain('1 bug created automatically for product defects');
+    const bugId = stage('defects').details.created[0].captureId;
+    expect((await request.get(`/api/captures/${bugId}`)).status()).toBe(200);
+
+    // The report says what no person checked.
+    const { report } = await (await request.get(`/api/qa-agent/runs/${job.runId}/report`)).json();
+    expect(report.risks.join(' ')).toContain(`The requirements of ${commitFeature.featureKey} were inferred by the AI`);
+    expect(report.risks.join(' ')).toContain('approved by the agent, not reviewed by a person');
+    expect(report.recommendations.join(' ')).toContain('the agent created automatically');
+    expect(report.defects.items).toEqual([expect.objectContaining({ captureId: bugId, createdBy: 'agent' })]);
+    expect(report.features).toEqual(expect.arrayContaining([expect.objectContaining({ featureKey: commitFeature.featureKey, requirementsSource: 'ai_inferred' })]));
+    const pdf = await request.get(`/api/qa-agent/runs/${job.runId}/report.pdf`);
+    expect(pdf.headers()['content-type']).toBe('application/pdf');
+    const trigger2 = await (await request.get(`/api/qa-agent/commit-triggers/${trigger.id}`)).json();
+    expect(trigger2.agentJob).toMatchObject({ id: job.id, status: 'completed' });
 
     // The same commit again (an amend-free re-run of the hook) does nothing new.
     const again = await request.post('/api/qa-agent/commit-trigger', { data: { commit: trigger.commit } });
@@ -558,6 +610,7 @@ test.describe('QA Agent automation and runs API', () => {
   });
 
   test('QA-A15: commit triggers reject bad input and commits that are not in the repository', async ({ request }) => {
+    test.setTimeout(420_000);
     for (const data of [{}, { commit: 'not-a-sha' }, { commit: 'abc' }, { commit: '6db45bf', branch: 'bad branch;rm' }]) {
       const response = await request.post('/api/qa-agent/commit-trigger', { data });
       expect(response.status(), JSON.stringify(data)).toBe(400);
@@ -567,6 +620,54 @@ test.describe('QA Agent automation and runs API', () => {
     expect(unknown.status()).toBe(400);
     expect((await unknown.json()).error.details[0].message).toContain('is not a branch or commit');
     expect((await request.get('/api/qa-agent/commit-triggers/nope')).status()).toBe(400);
+
+    // When the AI quota is used up, a fully automatic run waits and resumes instead of failing. Gemini
+    // refuses this commit's requirement inference twice: for 2 s (the run resumes by itself), then for
+    // 10 minutes (the run waits, visibly, until "Try now").
+    const limits = await request.post(`${FAKE_GEMINI_URL}/__rate-limits`, {
+      data: [
+        { match: 'measure the IR-18 popup', retryDelay: '2s' },
+        { match: 'measure the IR-18 popup', retryDelay: '600s' },
+      ],
+    });
+    expect(limits.ok()).toBe(true);
+
+    // A detached HEAD sends no branch: the commit is still stored and processed.
+    const detached = await request.post('/api/qa-agent/commit-trigger', { data: { commit: 'e2012fc', branch: null } });
+    expect(detached.status()).toBe(202);
+    const stored = await detached.json();
+    expect(stored).toMatchObject({ shortSha: 'e2012fc', branch: '' });
+    await expect
+      .poll(async () => (await (await request.get(`/api/qa-agent/commit-triggers/${stored.id}`)).json()).status, { timeout: 60_000 })
+      .toMatch(/^(completed|no_related_tests|skipped|failed)$/);
+    let agentJob;
+    await expect
+      .poll(async () => (agentJob = (await (await request.get(`/api/qa-agent/commit-triggers/${stored.id}`)).json()).agentJob)?.aiQuotaResumeAt ?? null, {
+        timeout: 60_000,
+      })
+      .not.toBeNull();
+    expect(agentJob.status).toBe('waiting');
+    const waiting = await (await request.get(`/api/qa-agent/agent/jobs/${agentJob.id}`)).json();
+    expect(waiting.waitingFor).toMatchObject({ stage: 'infer', reason: 'ai_quota', resumeAt: agentJob.aiQuotaResumeAt });
+    expect(Date.parse(waiting.waitingFor.resumeAt) - Date.now()).toBeGreaterThan(8 * 60_000); // Gemini asked for 600 s
+    expect(waiting.stages[0]).toMatchObject({ key: 'infer', status: 'waiting', attempts: 2, aiQuotaWaits: 2 });
+    expect(waiting.stages[0].message).toContain('resumes this stage by itself');
+    expect(waiting.options.aiQuotaSince).toEqual(expect.any(String));
+    // The list shows it as waiting too (the dashboard labels it "Waiting for AI quota").
+    expect((await (await request.get('/api/qa-agent/agent/jobs')).json()).jobs.find((j) => j.id === waiting.id).status).toBe('waiting');
+
+    // "Try now" resumes it at once; this time Gemini answers.
+    const tried = await request.post(`/api/qa-agent/agent/jobs/${waiting.id}/continue`, { data: {} });
+    expect(tried.status()).toBe(200);
+    expect(await tried.json()).toMatchObject({ status: 'running', waitingFor: null });
+
+    // Its fully automatic agent run finishes before the QA instance is stopped (QA-A06).
+    await expect
+      .poll(async () => (await (await request.get(`/api/qa-agent/commit-triggers/${stored.id}`)).json()).agentJob?.status, { timeout: 330_000, intervals: [2000] })
+      .toBe('completed');
+    const finished = await (await request.get(`/api/qa-agent/agent/jobs/${waiting.id}`)).json();
+    expect(finished.stages[0]).toMatchObject({ key: 'infer', status: 'done', attempts: 3, aiQuotaWaits: 2 });
+    expect(finished.options.aiQuotaSince).toBeUndefined(); // progress resets the wait limit
     expect((await request.get('/api/qa-agent/commit-triggers/00000000-0000-4000-8000-000000000000')).status()).toBe(404);
   });
 

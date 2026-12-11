@@ -14,7 +14,7 @@ async function run(text, params) {
 
 const COLUMNS = `id, feature_key, name, description, requirements, acceptance_criteria, testing_scope,
   source, git_ref, changed_files, impacted_modules, related_apis, ui_pages, related_tests,
-  risk_level, risk_estimate, risk_reasons, risk_set_by, missing_requirements, created_at, updated_at`;
+  risk_level, risk_estimate, risk_reasons, risk_set_by, missing_requirements, requirements_source, created_at, updated_at`;
 
 function toFeature(row) {
   return {
@@ -25,6 +25,8 @@ function toFeature(row) {
     requirements: row.requirements,
     acceptanceCriteria: row.acceptance_criteria,
     testingScope: row.testing_scope,
+    // person | commit_message | ai_inferred (unverified)
+    requirementsSource: row.requirements_source,
     source: row.source,
     gitRef: row.git_ref,
     changedFiles: row.changed_files,
@@ -51,6 +53,7 @@ function toSummary(row) {
     name: row.name,
     source: row.source,
     riskLevel: row.risk_level,
+    requirementsSource: row.requirements_source,
     changedFileCount: row.changed_file_count,
     relatedApiCount: row.related_api_count,
     acceptanceCriteriaCount: row.acceptance_criteria_count,
@@ -79,6 +82,7 @@ const WRITABLE = {
   riskReasons: 'risk_reasons',
   riskSetBy: 'risk_set_by',
   missingRequirements: 'missing_requirements',
+  requirementsSource: 'requirements_source',
 };
 const JSON_FIELDS = new Set([
   'acceptanceCriteria', 'gitRef', 'changedFiles', 'impactedModules', 'relatedApis', 'uiPages',
@@ -90,7 +94,7 @@ export const postgresQaFeatureRepository = {
   /** Summaries, newest first. */
   async list() {
     const { rows } = await run(
-      `SELECT id, feature_key, name, source, risk_level, created_at, updated_at,
+      `SELECT id, feature_key, name, source, risk_level, requirements_source, created_at, updated_at,
               jsonb_array_length(changed_files)        AS changed_file_count,
               jsonb_array_length(related_apis)         AS related_api_count,
               jsonb_array_length(acceptance_criteria)  AS acceptance_criteria_count,

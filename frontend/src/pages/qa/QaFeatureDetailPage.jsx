@@ -219,6 +219,17 @@ function QaFeatureDetailPage() {
         {redetect.error && <p className="notice notice-error" role="alert">{redetect.error.message}</p>}
       </header>
 
+      {feature.requirementsSource === 'ai_inferred' && (
+        <p className="notice notice-warn" data-testid="requirements-ai-inferred">
+          These requirements were inferred by the AI from the code change (fully automatic mode). No person has verified
+          them: tests built from them check what the code does, not necessarily what was intended. Edit them to confirm.
+        </p>
+      )}
+      {feature.requirementsSource === 'commit_message' && (
+        <p className="notice notice-info" data-testid="requirements-from-commit">
+          The acceptance criteria come from the commit message&apos;s &quot;Acceptance:&quot; section.
+        </p>
+      )}
       <MissingRequirements items={feature.missingRequirements} />
 
       <section className="details-card qa-card" aria-labelledby="qa-req-heading">

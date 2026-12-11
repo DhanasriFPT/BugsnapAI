@@ -206,6 +206,8 @@ export default defineConfig({
         PORT: '5100',
         DB_NAME: TEST_DATABASE,
         ...qaInstanceEnv(5140, 5141, 'bugsnap_ai_qa_run_test', 'qa-agent-api'),
+        // Commits run the whole pipeline without a person (QA-A14, QA-A15).
+        QA_AGENT_AUTONOMOUS: 'true',
         UPLOADS_DIR: path.join(TEST_STORAGE_DIR, 'uploads'),
         // 5180: the default dashboard origin (CORS tests); 5175: the workflow dashboard.
         CORS_ORIGINS: `http://localhost:5180,${WORKFLOW_FRONTEND_URL}`,
@@ -221,6 +223,8 @@ export default defineConfig({
         PORT: '5101',
         DB_NAME: DASHBOARD_DATABASE,
         ...qaInstanceEnv(5142, 5143, 'bugsnap_ai_qa_run_dashboard_test', 'qa-agent-dashboard'),
+        // Commits wait for a person here (QE-13); the API backend covers the fully automatic mode.
+        QA_AGENT_AUTONOMOUS: 'false',
         UPLOADS_DIR: path.join(DASHBOARD_STORAGE_DIR, 'uploads'),
         CORS_ORIGINS: TEST_FRONTEND_URL,
       },

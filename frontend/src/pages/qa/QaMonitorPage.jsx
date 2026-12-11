@@ -3,6 +3,7 @@
 // shows each test live while Playwright runs, and can be cancelled, retried or resumed.
 import { useEffect, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
+import { agentJobStatusLabel, agentJobStatusTone, isWaitingForAiQuota } from '../../components/qa/qaLabels.js';
 import {
   cancelQaAgentJob,
   continueQaAgentJob,
@@ -20,8 +21,6 @@ import { formatDateTime } from '../../utils/format.js';
 
 const POLL_MS = 1500;
 const EXECUTED_BY_KEY = 'bugsnap.qaAgent.executedBy';
-const JOB_LABELS = { running: 'Working', waiting: 'Waiting for you', completed: 'Completed', failed: 'Failed', cancelled: 'Cancelled', interrupted: 'Interrupted' };
-const JOB_TONE = { running: 'pill-warn', waiting: 'pill-confidence-medium', completed: 'pill-good', failed: 'pill-bad', cancelled: '', interrupted: 'pill-bad' };
 const STAGE_LABELS = { pending: 'Pending', running: 'Running', waiting: 'Waiting', done: 'Done', skipped: 'Skipped', failed: 'Failed', cancelled: 'Cancelled' };
 const STAGE_TONE = { running: 'pill-warn', waiting: 'pill-confidence-medium', done: 'pill-good', skipped: '', failed: 'pill-bad', cancelled: '', pending: '' };
 
@@ -108,6 +107,25 @@ function WaitingPanel({ job, onChanged }) {
     }
   }
 
+  if (waiting.reason === 'ai_quota') {
+    const stageLabel = job.stages.find((s) => s.key === waiting.stage)?.label || waiting.stage;
+    return (
+      <div className="notice-block notice-block-warn qa-confirm" data-testid="agent-waiting-ai-quota">
+        <p className="notice-block-title">Waiting for the AI quota</p>
+        <p>
+          The AI service refused more requests (rate limit or used-up daily quota). Nothing is lost: the agent resumes “{stageLabel}” by itself at{' '}
+          <strong>{formatDateTime(waiting.resumeAt)}</strong> and continues without a person.
+        </p>
+        <div className="qa-failure-actions">
+          <button type="button" className="btn btn-small" onClick={proceed} disabled={state.busy}>
+            {state.busy ? 'Trying…' : 'Try now'}
+          </button>
+        </div>
+        {state.error && <p className="notice notice-error" role="alert">{state.error}</p>}
+      </div>
+    );
+  }
+
   return (
     <div className="notice-block notice-block-warn qa-confirm" data-testid="agent-waiting">
       {waiting.stage === 'approve' ? (
@@ -161,7 +179,8 @@ function JobView({ jobId, onStatusChange }) {
   const job = load.data;
   const [run, setRun] = useState(null);
   const [action, setAction] = useState({ busy: false, error: '' });
-  const working = job && job.status === 'running';
+  // Also refreshed while it waits for the AI quota, so the page shows it resuming by itself.
+  const working = job && (job.status === 'running' || isWaitingForAiQuota(job));
   const executing = job && job.currentStage === 'execute' && working && job.runId;
   const status = job?.status;
 
@@ -204,9 +223,14 @@ function JobView({ jobId, onStatusChange }) {
         <h2 id="qa-job-heading" className="qa-card-title">
           <span className="cell-id" data-testid="agent-job-key">{job.jobKey}</span> {job.featureKey} {job.featureName}
         </h2>
-        <span className={`pill ${JOB_TONE[job.status]}`} data-testid="agent-job-status">
-          {JOB_LABELS[job.status]}
+        <span className={`pill ${agentJobStatusTone(job)}`} data-testid="agent-job-status">
+          {agentJobStatusLabel(job)}
         </span>
+        {job.options.autonomous && (
+          <span className="pill pill-warn" title="Started by a commit in fully automatic mode: the agent approves, runs and reports without a person." data-testid="agent-job-autonomous">
+            Fully automatic
+          </span>
+        )}
         <span className="qa-download-row">
           {['failed', 'interrupted'].includes(job.status) && (
             <button type="button" className="btn btn-small btn-primary" onClick={() => act(retryQaAgentJob)} disabled={action.busy}>
@@ -318,7 +342,7 @@ function QaMonitorPage() {
                       {job.featureKey} {job.featureName}
                     </td>
                     <td>
-                      <span className={`pill ${JOB_TONE[job.status]}`}>{JOB_LABELS[job.status]}</span>
+                      <span className={`pill ${agentJobStatusTone(job)}`}>{agentJobStatusLabel(job)}</span>
                     </td>
                     <td className="cell-muted">{job.stages.find((s) => s.key === job.currentStage)?.label || '—'}</td>
                     <td>{job.runId ? <Link to={`/qa-agent/runs/${job.runId}`}>{job.runKey}</Link> : '—'}</td>

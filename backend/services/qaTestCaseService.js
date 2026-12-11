@@ -70,7 +70,7 @@ const PROVIDER_ERRORS = {
   unavailable: [502, 'AI_UNAVAILABLE', 'The AI service is unavailable right now. Please try again later.'],
   auth: [502, 'AI_AUTH_FAILED', 'The AI service rejected the API key. Check GEMINI_API_KEY in backend/.env.'],
   model: [502, 'AI_MODEL_NOT_FOUND', `The AI model "${config.gemini.model}" was not found. Check GEMINI_MODEL (list models with "npm run ai:models").`],
-  'bad-request': [502, 'AI_REQUEST_REJECTED', 'The AI service rejected the request. Check GEMINI_MODEL supports structured JSON output.'],
+  'bad-request': [502, 'AI_REQUEST_REJECTED', 'The AI service rejected the request. The backend log has the provider’s reason.'],
   blocked: [502, 'AI_BLOCKED', 'The AI service declined this request (safety filter). Nothing was saved.'],
   empty: [502, 'AI_INVALID_RESPONSE', 'The AI returned an empty answer. Nothing was saved. Please try again.'],
 };
@@ -160,7 +160,7 @@ export async function generateForFeature(featureId, body) {
     let ai;
     let validated;
     try {
-      ai = await generateJson({ systemInstruction: SYSTEM_INSTRUCTION, prompt: buildGeneratePrompt(context), responseSchema: GENERATE_SCHEMA });
+      ai = await generateJson({ systemInstruction: SYSTEM_INSTRUCTION, prompt: buildGeneratePrompt(context), responseSchema: GENERATE_SCHEMA, timeoutMs: config.qaAgent.aiTimeoutMs });
       validated = validateGeneration(ai.text, { allowedRefs });
     } catch (error) {
       const apiError = toAiError(error, featureId);
@@ -242,6 +242,7 @@ export async function regenerateTestCases(body) {
         systemInstruction: SYSTEM_INSTRUCTION,
         prompt: buildRegeneratePrompt(context, casesForAi),
         responseSchema: REGENERATE_SCHEMA,
+        timeoutMs: config.qaAgent.aiTimeoutMs,
       });
       rewritten = validateRegeneration(ai.text, { allowedRefs, caseKeys: selected.map((c) => c.caseKey) });
     } catch (error) {

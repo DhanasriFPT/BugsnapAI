@@ -107,6 +107,9 @@ All are new tables or new columns with defaults; no existing data is changed or 
 | `010_add_qa_run_history.sql` | `build`, `scope`, `test_suite` on runs; `test_case` snapshot on results |
 | `011_add_qa_agent_jobs.sql` | `qa_agent_jobs` (agent runs, stages, waits, status) |
 | `013_add_qa_commit_triggers.sql` | `qa_commit_triggers` (one row per commit sent by the git hook: status, related features, tests run and left out, run) |
+| `014_add_qa_commit_trigger_agent_jobs.sql` | `agent_job_id`, `agent_note` on `qa_commit_triggers` (the agent run started from the commit's acceptance criteria) |
+| `015_add_qa_autonomous_mode.sql` | `requirements_source` on `qa_features`, `approved_by` on `qa_test_cases`, `created_by` on `qa_defects` (what the fully automatic agent did on its own) |
+| `016_fix_qa_keys_past_999.sql` | Fixes `FEAT-`, `RUN-`, `AGENT-` and `COMMIT-` keys past 999 (`lpad` cut 1000 to "100"); keys below 1000 are unchanged. Test case keys (`TC_…`) get the same fix in code |
 
 ## 6. API endpoints
 
@@ -359,7 +362,8 @@ suites were re-run: `qaAutomation.spec.js` and `qaExecutionReport.spec.js`, 19 p
 ### Automatic runs after a commit
 
 A local git **post-commit hook** sends each new commit to the backend, which then runs the related test cases
-that are **already approved and automated**. Nothing unreviewed runs.
+that are **already approved and automated**, and takes the commit itself through the agent: fully automatically
+by default (see *Fully automatic mode* below), or waiting for a person's approvals when that mode is off.
 
 ```
  git commit ─▶ post-commit hook ─▶ POST /api/qa-agent/commit-trigger (202, returns at once)
@@ -385,15 +389,90 @@ that are **already approved and automated**. Nothing unreviewed runs.
 - **What is not run, and why it is listed:** test cases without validated automation, automation made from an
   older version, manual-only cases, and cases that change data or are destructive. Those still need a person
   to approve them for a run. More than 50 related cases are cut at 50. Draft test cases are ignored.
-- **No new test cases are generated on commit.** Generation needs written requirements and a person's approval.
-  The commit appears under *Features* with its missing requirements flagged; add them to generate test cases.
+- **New test cases come from the commit message, and only from it.** The commit's feature gets the message
+  body as its description. If the body has an `Acceptance:` section (also `Acceptance criteria:` or `AC:`),
+  its items become the acceptance criteria, and the agent is started for the feature:
+
+  ```
+  feat: export bugs as CSV
+
+  Adds an export button to the Bugs page.
+
+  Acceptance:
+  - The Bugs page has an "Export CSV" button
+  - The file has one row per bug with its ID, title and status
+  ```
+
+  The agent generates **draft** test cases from those criteria, then waits (*Waiting for you*). Approve them
+  in the Test Case Repository and press *Continue* in the Live Execution Monitor. The agent then automates and
+  validates them, asks again for any data-changing test, runs them on the QA instance, analyses failures, and
+  writes the execution report (PDF, Excel, HTML, JSON) and history.
+
+  Items may start with `-`, `*`, `1.`, `2)` or a checkbox. Indented lines continue the item. The section ends
+  at a blank line followed by text, or at another `Heading:`. Git trailers (`Co-Authored-By:`…) are ignored.
+  At most 50 criteria of 1000 characters each are kept.
+
+  A commit without such a section starts no agent run and gets no test cases; nothing is guessed from the
+  code. Its feature appears under *Features* with its missing requirements flagged. If another agent run is
+  working, the commit's run starts when that one pauses or finishes (up to 30 minutes). If it cannot start,
+  the reason is shown on the commit, and it can be started from the Live Execution Monitor.
 - **One commit at a time,** in the order received. If another run is using the QA instance, the commit waits
   (status *Waiting*) and retries every 15 s for up to 30 minutes. The same commit sent twice is processed once.
 - **Backend restart:** commits still being processed are marked *Failed* with a message. Their tests can be
   started again from the dashboard.
 
 Statuses: `received` → `analysing` → (`waiting`) → `running` → `completed`, or `no_related_tests`,
-`skipped` (the commit changes no files) or `failed` (with the reason).
+`skipped` (the commit changes no files) or `failed` (with the reason). These are the related tests; the
+commit's own agent run has its own status (*New test cases* column, Live Execution Monitor).
+
+### Fully automatic mode (`QA_AGENT_AUTONOMOUS`, on by default)
+
+For commits, the agent detects the change, works out its requirements, generates test cases, creates and runs
+Playwright automation, identifies defects and writes the execution report **without a person**:
+
+```
+ commit ─▶ feature (changed files, modules, APIs, pages, risk)
+   ─▶ agent run (Fully automatic):
+        requirements: the "Acceptance:" section of the message, or else stage "infer": INFERRED BY THE AI from the diff
+   ─▶ generate test cases ─▶ approved by the agent ─▶ automate + validate
+   ─▶ data-changing tests approved by the agent (isolated QA instance only) ─▶ execute
+   ─▶ evidence ─▶ AI failure analysis ─▶ bugs created for product defects ─▶ report ─▶ history
+```
+
+What the agent decides on its own, and how it is recorded:
+
+| Decision | Done by the agent | Recorded as |
+|---|---|---|
+| Requirements | From the commit's `Acceptance:` section, or inferred by the AI from the commit message and diff | Feature `requirementsSource`: `commit_message` or `ai_inferred`; inferred requirements start with "AI-inferred from commit …, not verified by a person", stay listed under *Needs review*, and the feature page shows a warning |
+| Test case approval | All generated drafts | `approvedBy: "agent"` ("Approved by agent" badge); "needs review" flags are kept, not cleared |
+| Data-changing / destructive tests | Approved for the run | The isolated QA instance only (`bugsnap_ai_qa_run`, emptied before every run); your data is never touched |
+| Bugs | Created for failures the analysis classifies as **product defect**; the same failure links to its existing bug | `createdBy: "agent"`; bugs are BugSnap drafts, never sent to Jira or FlowPilot. "Unknown" failures are left for a person, test issues and environment problems never become bugs |
+| Report | Written as for any run | Its risks say which requirements were AI-inferred and how many cases the agent approved; it recommends reviewing the bugs the agent created |
+
+Things to know:
+- **The changed source code is sent to the AI provider (Gemini)** when the message has no `Acceptance:` section:
+  the commit message and the diff, size-limited (4,000 characters per file, 30,000 in total), redacted, and
+  without `.env`, key/certificate, "secret"/"credential", lock, binary and build files.
+- **Inferred requirements describe what the code does,** as read by the AI. Passing tests built from them show that
+  the code behaves as the AI understood it, not that it does what was intended. Confirm or correct them on the
+  feature page; an edit by a person makes them the person's (`requirementsSource: person`).
+- A change with nothing a user or API client could observe (refactoring, tests, docs) gets no criteria; the
+  agent run's "infer" stage says why, and its other stages are skipped.
+- **AI rate limit or used-up daily quota:** the run does not fail. It waits (status *Waiting for AI quota*,
+  `waitingFor: { stage, reason: "ai_quota", resumeAt, since }`) for as long as Gemini asks (its `RetryInfo`
+  delay, or one minute) and then resumes from the same stage by itself, keeping what was done (for example
+  failure analyses already made). The wait is stored in the database: after a backend restart the timer is
+  set again. *Continue* on the monitor page means *Try now*. When the AI refuses for longer than
+  `QA_AGENT_AI_QUOTA_MAX_WAIT_MS` without progress (default 25 hours), the run fails with that reason and can
+  be retried. Gemini's free tier allows few requests per day (20 for `gemini-3-flash-preview` when this was
+  tested), and each commit needs about 3 to 13, so on the free tier expect waits.
+- If the AI is not configured or fails for another reason, the agent run fails at that stage (the reason is on
+  the monitor page; *Retry from the failed stage*); related tests still run.
+- If the QA instance is busy, the agent waits (up to 30 minutes) instead of failing.
+- Each such commit costs AI requests: inference, generation, automation plans and failure analyses.
+- Agent runs started from the dashboard are unchanged: they still wait for a person's approvals.
+- `QA_AGENT_AUTONOMOUS=false` in `backend/.env` turns it off. Commits then only run related approved tests, and an
+  `Acceptance:` section starts an agent run that waits for a person (see above).
 
 ## 16. Known limitations
 
@@ -402,6 +481,11 @@ Statuses: `received` → `analysing` → (`waiting`) → `running` → `complete
 - **Real Gemini was not exercised by the automated tests.** They use the fake Gemini server for repeatable
   results. The prompts, response schemas and validation are the ones real Gemini receives, but the quality
   of real test cases, step plans and analyses has not been measured. Each real use costs AI requests.
+  Every response schema is checked once against real Gemini (`gemini-3-flash-preview`): Gemini refuses
+  schemas with many nested `maxItems`/`maxLength` limits ("too many states for serving") and empty enum
+  values, so the schemas state their limits in the field descriptions, use `none` for "not applicable", and
+  the validators enforce the limits. A rejected request is logged with the provider's reason. QA Agent AI
+  calls may take up to `QA_AGENT_AI_TIMEOUT_MS` (default 5 minutes).
 - **Step plans, not free code.** Automation is limited to the step-plan actions (navigation, clicks, filling
   fields, visibility and text checks, API requests). Tests that need email, SMS, files, other sites or
   visual judgement are marked manual.
@@ -416,8 +500,10 @@ Statuses: `received` → `analysing` → (`waiting`) → `running` → `complete
   as blocked.
 - **Polling, not push.** The monitor refreshes every 1.5 s.
 - **Commit triggers are local only.** The hook works for commits made on this computer while the backend runs.
-  Commits pushed from other machines, and CI, are not watched. Only approved, non-destructive tests run
-  automatically.
+  Commits pushed from other machines, and CI, are not watched.
+- **Fully automatic mode trusts the AI.** Inferred requirements, agent approvals and agent-created bugs are not
+  reviewed by anyone. They are labelled everywhere, but their quality with real Gemini has not been measured
+  (the automated tests use the fake Gemini server).
 - **Retention.** Run folders, screenshots and traces stay on disk until deleted by hand.
 
 ## 17. How to run the agent

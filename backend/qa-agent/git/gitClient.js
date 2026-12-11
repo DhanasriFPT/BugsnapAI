@@ -5,7 +5,7 @@
 //  - Branch names / commit ids typed in the dashboard are checked against a strict pattern,
 //    then resolved to a full commit SHA with "rev-parse --verify --end-of-options"; only the
 //    SHA is used afterwards. A value can therefore never become a git option or a shell command.
-//  - Only read commands are used (log, diff, diff-tree, status, ls-files, rev-parse, for-each-ref).
+//  - Only read commands are used (log, show, diff, diff-tree, status, ls-files, rev-parse, for-each-ref).
 import { execFile } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -189,6 +189,59 @@ export async function diffCommit(ref) {
     totalFiles: files.length,
     commits: [{ sha, shortSha, subject, body: (body || '').trim(), author, date }],
   };
+}
+
+/**
+ * The text changes of one commit, for the AI to infer what the change does (fully automatic mode).
+ * Files that say nothing about behaviour or may hold secrets are left out; each file and the whole
+ * patch are size-limited. The caller still redacts the text before it leaves the machine.
+ * @param {string} sha - a full commit SHA (from resolveCommit)
+ * @returns {Promise<{ files: Array<{ path: string, patch: string, truncated: boolean }>, omitted: string[], truncated: boolean }>}
+ */
+export async function commitPatch(sha, { maxPerFile = 4000, maxTotal = 30_000 } = {}) {
+  if (!SHA_PATTERN.test(sha)) throw new ValidationError([{ field: 'commit', message: 'A full commit ID is required.' }]);
+  await assertRepository();
+  const output = await runGit(['show', '--format=', '--no-color', '--no-ext-diff', '--unified=2', '--find-renames', sha]);
+  return splitPatch(output, { maxPerFile, maxTotal });
+}
+
+// Never sent to the AI: secrets, key material, lock files, generated or binary content.
+const PATCH_EXCLUDED = [
+  /(^|\/)\.env(\.|$)/i, /\.(pem|key|p12|pfx|crt|cer|keystore|jks)$/i, /(^|\/)(id_rsa|id_ed25519)/i, /secret/i, /credential/i,
+  /(^|\/)(package-lock\.json|yarn\.lock|pnpm-lock\.yaml)$/i, /\.(min\.js|map|lock)$/i,
+  /\.(png|jpe?g|gif|webp|ico|pdf|zip|gz|webm|mp4|woff2?|ttf|xlsx|docx)$/i, /(^|\/)(dist|build|node_modules)\//,
+];
+
+/** Splits "git show" output into per-file patches with limits. Pure: exported for tests. */
+export function splitPatch(output, { maxPerFile = 4000, maxTotal = 30_000 } = {}) {
+  const files = [];
+  const omitted = [];
+  let total = 0;
+  let truncated = false;
+  for (const chunk of output.split(/^(?=diff --git )/m)) {
+    const header = /^diff --git a\/(.+?) b\/(.+)$/m.exec(chunk);
+    if (!header) continue;
+    const filePath = header[2];
+    if (PATCH_EXCLUDED.some((pattern) => pattern.test(filePath)) || /^Binary files /m.test(chunk)) {
+      omitted.push(filePath);
+      continue;
+    }
+    // Only the changed lines and their context, not git's index/mode lines.
+    const hunk = chunk.indexOf('\n@@');
+    const body = hunk === -1 ? '' : chunk.slice(hunk + 1).trimEnd();
+    if (!body) continue;
+    if (total >= maxTotal) {
+      omitted.push(filePath);
+      truncated = true;
+      continue;
+    }
+    const room = Math.min(maxPerFile, maxTotal - total);
+    const patch = body.length > room ? `${body.slice(0, room)}\n… (cut)` : body;
+    if (body.length > room) truncated = true;
+    total += patch.length;
+    files.push({ path: filePath, patch, truncated: body.length > room });
+  }
+  return { files, omitted, truncated };
 }
 
 /** Files changed on head since it split from base (like a pull request: base...head). */

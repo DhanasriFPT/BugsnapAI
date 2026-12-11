@@ -25,7 +25,7 @@ test.describe('QA Agent test cases API', () => {
   test('QT-A01: generation saves draft test cases, scenarios and the requirement analysis', async ({ request }) => {
     const feature = await createFeature(request, { name: 'Otp login' });
     const response = await generate(request, feature);
-    expect(response.status()).toBe(201);
+    expect(response.status(), await response.text()).toBe(201);
     const { run, testCases, duplicates } = await response.json();
 
     expect(run).toMatchObject({ featureId: feature.id, kind: 'generate', status: 'succeeded', testCaseCount: 3, skippedDuplicates: 0, promptVersion: 'qa-test-cases-v2' });

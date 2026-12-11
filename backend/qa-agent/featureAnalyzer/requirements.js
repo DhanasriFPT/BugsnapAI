@@ -24,5 +24,8 @@ export function findMissingRequirements(feature) {
     missing.push(`${count} API endpoint${count === 1 ? ' is' : 's are'} affected, but no API behaviour (requests, responses, errors) is described.`);
   }
   if (!feature.testingScope) missing.push('Say what is in and out of the testing scope.');
+  if (feature.requirementsSource === 'ai_inferred') {
+    missing.push('These requirements were inferred by the AI from the code change and are unverified: confirm or correct them.');
+  }
   return missing;
 }

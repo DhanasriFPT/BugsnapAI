@@ -131,6 +131,7 @@ export function buildExecutionReport({ run, results, analyses, defects, currentC
             severity: defect.severity,
             priority: defect.priority,
             linkedExisting: defect.linkedExisting,
+            createdBy: defect.createdBy || 'person',
           }
         : null,
       fromSnapshot: Boolean(result.testCase),
@@ -198,6 +199,18 @@ export function buildExecutionReport({ run, results, analyses, defects, currentC
   if (classifications.product_defect) risks.push(`The failure analysis points to ${plural(classifications.product_defect, 'product defect')}.`);
   if (classifications.flaky) risks.push(`${plural(classifications.flaky, 'failure')} looked flaky: results may not be repeatable.`);
   if (failedRows.length > analysed.length) risks.push(`${plural(failedRows.length - analysed.length, 'failure')} have not been analysed yet.`);
+  // Fully automatic mode: say plainly what no person checked.
+  const inferred = (scopeFeatures || []).filter((f) => f.requirementsSource === 'ai_inferred');
+  if (inferred.length) {
+    risks.push(
+      `The requirements of ${inferred.map((f) => f.featureKey).join(', ')} were inferred by the AI from the code change and not verified by a person: ` +
+        'passing tests show that the code does what the AI read from it, not necessarily what was intended.'
+    );
+  }
+  const agentApproved = (scopeFeatures || []).reduce((total, f) => total + (f.testCases.approvedByAgent || 0), 0);
+  if (agentApproved) risks.push(`${plural(agentApproved, 'test case')} in scope were approved by the agent, not reviewed by a person.`);
+  const agentBugs = bugList.filter((bug) => bug.createdBy === 'agent' && !bug.linkedExisting).length;
+  if (agentBugs) recommendations.push(`Review the ${plural(agentBugs, 'bug')} the agent created automatically before sending them on.`);
   if (requirementCoverage?.untested.length) risks.push(requirementCoverage.untested.length === 1 ? '1 acceptance criterion was not tested by this run.' : `${requirementCoverage.untested.length} acceptance criteria were not tested by this run.`);
   if (automationCoverage?.manual) risks.push(`${plural(automationCoverage.manual, 'approved test case')} are manual only and are not part of automated runs.`);
   if (build.uncommittedChanges) risks.push(`The tested build had ${plural(build.uncommittedChanges, 'uncommitted change')}: the results may not match any commit.`);
@@ -268,7 +281,13 @@ export function buildExecutionReport({ run, results, analyses, defects, currentC
     },
     executiveSummary,
     features: scopeFeatures
-      ? scopeFeatures.map((f) => ({ featureKey: f.featureKey, name: f.name, acceptanceCriteria: f.acceptanceCriteria.length, testCases: f.testCases }))
+      ? scopeFeatures.map((f) => ({
+          featureKey: f.featureKey,
+          name: f.name,
+          acceptanceCriteria: f.acceptanceCriteria.length,
+          requirementsSource: f.requirementsSource || 'person',
+          testCases: f.testCases,
+        }))
       : null,
     coverage: { automation: automationCoverage, requirements: requirementCoverage, execution: summary.executionCoverage },
     summary,

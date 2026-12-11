@@ -102,4 +102,10 @@ async function interruptStale(exceptIds = []) {
   return rows.length;
 }
 
-export const postgresQaAgentJobRepository = { create, find, list, save, openForFeature, runningJob, interruptStale };
+/** Fully automatic jobs waiting for the AI quota (they resume by themselves, also after a restart). */
+async function waitingForAi() {
+  const { rows } = await query(`${SELECT} WHERE j.status = 'waiting' AND j.waiting_for->>'reason' = 'ai_quota' ORDER BY j.created_at`);
+  return rows.map(toJob);
+}
+
+export const postgresQaAgentJobRepository = { create, find, list, save, openForFeature, runningJob, interruptStale, waitingForAi };

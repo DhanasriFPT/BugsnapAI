@@ -51,6 +51,8 @@ function parseProviderError(error) {
     return {
       status: body?.error?.status,
       reason: errorInfo?.reason,
+      // The provider's explanation (e.g. why a schema was rejected). It never contains the key.
+      detail: typeof body?.error?.message === 'string' ? body.error.message.replace(/\s+/g, ' ').slice(0, 400) : undefined,
       retryAfterSeconds: Number.isFinite(seconds) ? Math.ceil(seconds) : undefined,
     };
   } catch {
@@ -58,17 +60,17 @@ function parseProviderError(error) {
   }
 }
 
-function toProviderError(error, timedOut) {
-  if (timedOut) return new AiProviderError('timeout', `No response within ${config.gemini.timeoutMs} ms`);
+function toProviderError(error, timedOut, timeoutMs) {
+  if (timedOut) return new AiProviderError('timeout', `No response within ${timeoutMs} ms`);
   if (error instanceof ApiError) {
-    const { status, reason, retryAfterSeconds } = parseProviderError(error);
+    const { status, reason, detail, retryAfterSeconds } = parseProviderError(error);
     const label = `HTTP ${error.status}${status ? ` ${status}` : ''}${reason ? ` ${reason}` : ''}`;
     if (error.status === 429) return new AiProviderError('rate-limit', label, { retryAfterSeconds });
     // A wrong key comes back as 400 INVALID_ARGUMENT with reason API_KEY_INVALID, not 401/403.
     if (error.status === 401 || error.status === 403 || reason === 'API_KEY_INVALID') return new AiProviderError('auth', label);
     if (error.status === 404) return new AiProviderError('model', label);
     if (error.status >= 500) return new AiProviderError('unavailable', label);
-    return new AiProviderError('bad-request', label);
+    return new AiProviderError('bad-request', detail ? `${label}: ${detail}` : label);
   }
   // Network failures (DNS, connection refused, aborted) have no HTTP status.
   return new AiProviderError('unavailable', `Network error: ${error?.cause?.code || error?.name || 'unknown'}`);
@@ -77,10 +79,11 @@ function toProviderError(error, timedOut) {
 /**
  * Asks Gemini for a JSON answer.
  * @param {{ systemInstruction: string, prompt: string, responseSchema: object,
- *           image?: { mimeType: string, base64: string } }} request
+ *           image?: { mimeType: string, base64: string }, timeoutMs?: number }} request
+ *   timeoutMs defaults to GEMINI_TIMEOUT_MS.
  * @returns {Promise<{ text: string, modelVersion?: string, usage?: object }>}
  */
-export async function generateJson({ systemInstruction, prompt, responseSchema, image }) {
+export async function generateJson({ systemInstruction, prompt, responseSchema, image, timeoutMs = config.gemini.timeoutMs }) {
   const ai = getClient();
   const parts = [{ text: prompt }];
   if (image) parts.push({ inlineData: { mimeType: image.mimeType, data: image.base64 } });
@@ -91,7 +94,7 @@ export async function generateJson({ systemInstruction, prompt, responseSchema, 
   const timer = setTimeout(() => {
     timedOut = true;
     controller.abort();
-  }, config.gemini.timeoutMs);
+  }, timeoutMs);
 
   let response;
   try {
@@ -105,7 +108,7 @@ export async function generateJson({ systemInstruction, prompt, responseSchema, 
         temperature: 0.2, // low: we want careful, repeatable reports
         abortSignal: controller.signal,
         httpOptions: {
-          timeout: config.gemini.timeoutMs,
+          timeout: timeoutMs,
           retryOptions: {
             attempts: config.gemini.maxAttempts,
             httpStatusCodes: RETRYABLE_STATUS_CODES,
@@ -116,7 +119,7 @@ export async function generateJson({ systemInstruction, prompt, responseSchema, 
       },
     });
   } catch (error) {
-    throw toProviderError(error, timedOut);
+    throw toProviderError(error, timedOut, timeoutMs);
   } finally {
     clearTimeout(timer);
   }

@@ -2,7 +2,8 @@
 // Called by the git post-commit hook (install it with "npm run qa:hook:install").
 //
 // Sends the new commit's ID to the local BugSnap AI backend, which then runs the related test cases
-// that are already approved and automated (see docs/QA_AGENT.md, "Automatic runs after a commit").
+// that are already approved and automated, and takes the commit through the agent: fully automatically
+// (QA_AGENT_AUTONOMOUS) or with a person's approvals (docs/QA_AGENT.md, "Automatic runs after a commit").
 // It never blocks or fails a commit: whatever happens, it prints one line and exits with 0.
 //
 // Settings (environment variables):
@@ -59,7 +60,9 @@ async function main() {
   const body = await response.json().catch(() => ({}));
   if (response.ok) {
     if (body.duplicate) return console.log(`${prefix} ${body.triggerKey} already received this commit (${body.status}): nothing new to do.`);
-    return console.log(`${prefix} ${body.triggerKey} sent: related approved tests run in the background. See the AI QA Agent overview in the dashboard.`);
+    return console.log(
+      `${prefix} ${body.triggerKey} sent: the QA Agent analyses and tests this commit in the background. See the AI QA Agent overview.`
+    );
   }
   console.log(`${prefix} Not sent (${response.status}): ${body.error?.message || 'the backend refused the request'}`);
 }

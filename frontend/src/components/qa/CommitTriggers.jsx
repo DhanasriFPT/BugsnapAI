@@ -6,7 +6,14 @@ import { Link } from 'react-router-dom';
 import { fetchQaCommitTriggers } from '../../services/qaAgentApi.js';
 import { useApiLoad } from '../../hooks/useApiLoad.js';
 import StateMessage from '../StateMessage.jsx';
-import { ACTIVE_COMMIT_TRIGGER_STATUSES, COMMIT_TRIGGER_STATUS_LABELS, RUN_STATUS_LABELS, outcomeTone } from './qaLabels.js';
+import {
+  ACTIVE_COMMIT_TRIGGER_STATUSES,
+  agentJobStatusLabel,
+  agentJobStatusTone,
+  COMMIT_TRIGGER_STATUS_LABELS,
+  RUN_STATUS_LABELS,
+  outcomeTone,
+} from './qaLabels.js';
 import { formatDateTime } from '../../utils/format.js';
 
 const REFRESH_MS = 5000;
@@ -22,7 +29,8 @@ function triggerTone(trigger) {
 function CommitTriggers() {
   const { load, reload } = useApiLoad((signal) => fetchQaCommitTriggers(signal), []);
   const triggers = load.data?.triggers ?? [];
-  const active = triggers.some((t) => ACTIVE_COMMIT_TRIGGER_STATUSES.includes(t.status));
+  // Refresh while a commit is processed or its agent run is still generating test cases.
+  const active = triggers.some((t) => ACTIVE_COMMIT_TRIGGER_STATUSES.includes(t.status) || t.agentJob?.status === 'running');
 
   useEffect(() => {
     if (!active) return undefined;
@@ -37,6 +45,19 @@ function CommitTriggers() {
           After each commit
           {load.data && <span className="panel-count">{triggers.length}</span>}
         </h2>
+        {load.data?.enabled && (
+          <span
+            className={`pill ${load.data.autonomous ? 'pill-warn' : ''}`}
+            data-testid="commit-trigger-mode"
+            title={
+              load.data.autonomous
+                ? 'QA_AGENT_AUTONOMOUS=true: requirements may be inferred by the AI, and the agent approves its own test cases and creates bugs, without a person.'
+                : 'QA_AGENT_AUTONOMOUS=false: generated test cases wait for a person.'
+            }
+          >
+            {load.data.autonomous ? 'Fully automatic' : 'With approvals'}
+          </span>
+        )}
       </div>
 
       {load.status === 'error' && !load.data && (
@@ -53,7 +74,9 @@ function CommitTriggers() {
       {load.data && triggers.length === 0 && (
         <StateMessage type="empty" title="No commits received yet">
           Install the git hook with <code>npm run qa:hook:install</code>. After each commit, the related test cases that are
-          already approved and automated run on the QA instance. New test cases still need requirements and your approval.
+          already approved and automated run on the QA instance, and the agent tests the commit itself: requirements
+          from its <code>Acceptance:</code> section (or, in fully automatic mode, inferred by the AI), then test cases,
+          automation, a run, bugs and a report.
         </StateMessage>
       )}
 
@@ -67,6 +90,7 @@ function CommitTriggers() {
                 <th scope="col">Status</th>
                 <th scope="col">Related</th>
                 <th scope="col">Result</th>
+                <th scope="col">New test cases</th>
                 <th scope="col" className="col-captured">Received</th>
               </tr>
             </thead>
@@ -113,6 +137,22 @@ function CommitTriggers() {
                       </>
                     )}
                     {trigger.message}
+                  </td>
+                  <td className="cell-muted qa-trigger-agent" data-testid="commit-trigger-agent">
+                    {trigger.agentJob && (
+                      <>
+                        <Link to={`/qa-agent/monitor?job=${trigger.agentJob.id}`}>{trigger.agentJob.jobKey}</Link>{' '}
+                        <span className={`pill ${agentJobStatusTone(trigger.agentJob)}`}>{agentJobStatusLabel(trigger.agentJob)}</span>
+                        {trigger.agentJob.aiQuotaResumeAt && (
+                          <span className="qa-small" data-testid="commit-trigger-ai-quota">
+                            {' '}
+                            resumes by itself at {formatDateTime(trigger.agentJob.aiQuotaResumeAt)}
+                          </span>
+                        )}
+                        <br />
+                      </>
+                    )}
+                    {trigger.agentNote || (!trigger.agentJob && '—')}
                   </td>
                   <td className="cell-muted col-captured">{formatDateTime(trigger.createdAt)}</td>
                 </tr>

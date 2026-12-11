@@ -324,6 +324,8 @@ function toDefect(row) {
     captureId: row.capture_id,
     signature: row.signature,
     linkedExisting: row.linked_existing,
+    // person (run page) | agent (fully automatic mode)
+    createdBy: row.created_by ?? 'person',
     captureStatus: row.capture_status ?? null,
     captureTitle: row.capture_title ?? null,
     severity: row.report_severity ?? null,
@@ -348,11 +350,11 @@ async function findDefectBySignature(testCaseId, signature) {
   return rows[0] ? toDefect(rows[0]) : null;
 }
 
-async function createDefect({ resultId, testCaseId, captureId, signature, linkedExisting }) {
+async function createDefect({ resultId, testCaseId, captureId, signature, linkedExisting, createdBy = 'person' }) {
   const { rows } = await query(
-    `INSERT INTO qa_defects (result_id, test_case_id, capture_id, signature, linked_existing)
-     VALUES ($1, $2, $3, $4, $5) ON CONFLICT (result_id) DO NOTHING RETURNING *`,
-    [resultId, testCaseId, captureId, signature, linkedExisting]
+    `INSERT INTO qa_defects (result_id, test_case_id, capture_id, signature, linked_existing, created_by)
+     VALUES ($1, $2, $3, $4, $5, $6) ON CONFLICT (result_id) DO NOTHING RETURNING *`,
+    [resultId, testCaseId, captureId, signature, linkedExisting, createdBy]
   );
   return rows[0] ? toDefect(rows[0]) : null;
 }

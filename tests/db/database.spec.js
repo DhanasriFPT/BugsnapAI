@@ -212,4 +212,47 @@ test.describe('Database', () => {
       await backend.query('DELETE FROM qa_agent_jobs WHERE id = $1', [job.id]);
     }
   });
+
+  test('DB-17: IDs past 999 are not cut back to 3 digits (FEAT-1000 is not FEAT-100)', async () => {
+    // Every QA key pads to at least 3 digits and never cuts (lpad alone turned 1000 into "100").
+    const { rows: columns } = await backend.query(
+      `SELECT table_name, generation_expression FROM information_schema.columns
+        WHERE column_name IN ('feature_key', 'run_key', 'job_key', 'trigger_key') AND is_generated = 'ALWAYS'`
+    );
+    expect(columns.map((c) => c.table_name).sort()).toEqual(['qa_agent_jobs', 'qa_commit_triggers', 'qa_execution_runs', 'qa_features']);
+    for (const column of columns) expect(column.generation_expression, column.table_name).toContain('GREATEST(3, length');
+
+    // Numbers far above what parallel tests use, so they cannot collide.
+    const seq = 9_000_000 + crypto.randomInt(900_000);
+    const { rows } = await backend.query(
+      "INSERT INTO qa_features (seq, name) OVERRIDING SYSTEM VALUE VALUES ($1, 'DB-17 key'), ($2, 'DB-17 key') RETURNING feature_key",
+      [seq, seq + 1]
+    );
+    try {
+      expect(rows.map((r) => r.feature_key)).toEqual([`FEAT-${seq}`, `FEAT-${seq + 1}`]);
+      const { rows: small } = await backend.query("SELECT 'FEAT-' || lpad(s::text, greatest(3, length(s::text)), '0') AS key FROM (VALUES (7), (999), (1000)) v(s)");
+      expect(small.map((r) => r.key)).toEqual(['FEAT-007', 'FEAT-999', 'FEAT-1000']);
+    } finally {
+      await backend.query("DELETE FROM qa_features WHERE name = 'DB-17 key'");
+    }
+  });
+
+  test('DB-18: fully automatic agent runs waiting for the AI quota are found again after a restart', async () => {
+    const repo = backend.qaAgentJobRepository;
+    const stages = [{ key: 'infer', label: 'Infer', status: 'waiting', attempts: 1, aiQuotaWaits: 1 }];
+    const job = await repo.create({ featureId: null, stages, options: { autonomous: true } });
+    const other = await repo.create({ featureId: null, stages, options: {} });
+    try {
+      const resumeAt = new Date(Date.now() + 60_000).toISOString();
+      await repo.save({ ...job, status: 'waiting', waitingFor: { stage: 'infer', reason: 'ai_quota', resumeAt, since: resumeAt } });
+      // A run waiting for a person is not one of them.
+      await repo.save({ ...other, status: 'waiting', waitingFor: { stage: 'approve', drafts: [] } });
+      const found = await repo.waitingForAi();
+      expect(found.map((j) => j.id)).toContain(job.id);
+      expect(found.map((j) => j.id)).not.toContain(other.id);
+      expect(found.find((j) => j.id === job.id).waitingFor).toMatchObject({ reason: 'ai_quota', resumeAt });
+    } finally {
+      await backend.query('DELETE FROM qa_agent_jobs WHERE id = ANY($1::uuid[])', [[job.id, other.id]]);
+    }
+  });
 });

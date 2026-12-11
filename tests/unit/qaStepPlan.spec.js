@@ -1,7 +1,7 @@
 // AI QA Agent, phase 3: step plans are the only way the AI describes automation. Every step is
 // checked, and plan values reach the compiled TypeScript only as string literals.
 import { test, expect } from '@playwright/test';
-import { compilePlan, parsePlanAnswer, validatePlan } from '../../backend/qa-agent/automation/stepPlan.js';
+import { PLAN_SCHEMA, compilePlan, parsePlanAnswer, validatePlan } from '../../backend/qa-agent/automation/stepPlan.js';
 import { AiOutputError } from '../../backend/ai/reportSchema.js';
 
 const step = (o) => ({ caseStep: 1, description: 'A step', action: '', targetBy: '', targetRole: '', targetName: '', value: '', key: '', path: '', method: '', body: '', expectedStatus: 0, ...o });
@@ -94,6 +94,18 @@ test.describe('QA Agent step plans', () => {
     expect(header.every((line) => line.startsWith('// '))).toBe(true);
     expect(header[1]).toBe('// Test case TC_LOGIN_001 (version 3) of FEAT-001: Evil * / require("fs") // next line more');
     expect(code).not.toContain(LINE_SEPARATOR);
+  });
+
+  test('QP-U07: "none" (what Gemini returns for not-applicable choices) means the same as empty', () => {
+    const none = { targetBy: 'none', targetRole: 'none', key: 'none', method: 'none' };
+    const withNone = validatePlan({ steps: [{ ...open, ...none }, heading] }, 2);
+    const withEmpty = validatePlan({ steps: [open, heading] }, 2);
+    expect(withNone.problems).toEqual([]);
+    expect(compilePlan(TEST_CASE, withNone.steps)).toBe(compilePlan(TEST_CASE, withEmpty.steps));
+    // The schema sent to Gemini has no empty enum values (Gemini rejects them) and no size limits.
+    const json = JSON.stringify(PLAN_SCHEMA);
+    expect(json).not.toContain('""');
+    expect(json).not.toMatch(/maxItems|maxLength/);
   });
 
   test('QP-U06: the answer must contain exactly one plan per requested test case', () => {

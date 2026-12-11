@@ -126,6 +126,12 @@ const config = {
   qaAgent: {
     repoDir: path.resolve(BACKEND_ROOT, process.env.QA_AGENT_REPO_DIR || '..'),
     gitTimeoutMs: Number(process.env.QA_AGENT_GIT_TIMEOUT_MS) || 15_000,
+    // A full test design (up to 40 cases) or automation plan is a long answer: it gets more time than
+    // one bug analysis (GEMINI_TIMEOUT_MS).
+    aiTimeoutMs: Number(process.env.QA_AGENT_AI_TIMEOUT_MS) || 300_000,
+    // Fully automatic runs that hit the AI rate limit or daily quota wait and resume by themselves, for
+    // at most this long without progress (default 25 hours: a used-up daily quota resets within a day).
+    aiQuotaMaxWaitMs: Number(process.env.QA_AGENT_AI_QUOTA_MAX_WAIT_MS) || 25 * 60 * 60_000,
     // Phase 3: generated tests run only against an isolated QA instance of BugSnap that the agent
     // starts itself (own ports, own database emptied before every run). Never your real data.
     workDir: resolveDir(process.env.QA_AGENT_WORK_DIR, '.qa-agent'),
@@ -152,6 +158,12 @@ const config = {
     commitTrigger: {
       enabled: parseBoolean(process.env.QA_COMMIT_TRIGGER_ENABLED, true),
     },
+    // Fully automatic mode for commits: the agent infers missing requirements with the AI (sending the
+    // changed code to Gemini), approves its own test cases, runs data-changing tests on the isolated QA
+    // instance and creates bugs for product defects, all without a person. Agent runs started from the
+    // dashboard keep their approval steps. false = commits only run related approved tests, and an
+    // "Acceptance:" section starts an agent run that waits for a person.
+    autonomous: parseBoolean(process.env.QA_AGENT_AUTONOMOUS, true),
   },
 
   // Where the dashboard runs (the Jira OAuth callback sends the browser back there).

@@ -44,7 +44,7 @@ const CASE_COLUMNS = `c.id, c.seq, c.case_key, c.feature_id, f.feature_key, f.na
   c.scenario_type, c.module, c.title, c.description, c.preconditions, c.test_data, c.steps, c.expected_result,
   c.priority, c.severity, c.test_type, c.tags, c.automation_feasibility, c.manual_reason, c.automation_status,
   c.requirement_refs, c.requires_review, c.review_reasons, c.destructive, c.status, c.source, c.version,
-  c.original_ai, c.approved_at, c.created_at, c.updated_at`;
+  c.original_ai, c.approved_at, c.approved_by, c.created_at, c.updated_at`;
 const FROM = 'FROM qa_test_cases c JOIN qa_features f ON f.id = c.feature_id';
 
 function toCase(row) {
@@ -78,6 +78,8 @@ function toCase(row) {
     version: row.version,
     originalAi: row.original_ai,
     approvedAt: iso(row.approved_at),
+    // person | agent (fully automatic mode) | null (draft, or approved before this was recorded)
+    approvedBy: row.approved_by,
     createdAt: iso(row.created_at),
     updatedAt: iso(row.updated_at),
   };
@@ -180,7 +182,10 @@ export const postgresQaTestCaseRepository = {
 
   // ----- test cases -----
 
-  /** Inserts AI test cases as drafts; each gets the next TC_<MODULE>_<n> ID. */
+  /**
+   * Inserts AI test cases as drafts; each gets the next TC_<MODULE>_<n> ID: at least 3 digits, never cut
+   * (lpad alone would cut 1000 to "100", a duplicate key).
+   */
   async insertGenerated(client, { featureId, runId, cases, fallbackCode, codeOf }) {
     const saved = [];
     for (const testCase of cases) {
@@ -189,7 +194,7 @@ export const postgresQaTestCaseRepository = {
                                     preconditions, test_data, steps, expected_result, priority, severity, test_type, tags,
                                     automation_feasibility, manual_reason, automation_status, requirement_refs,
                                     requires_review, review_reasons, destructive, source, original_ai)
-         SELECT n.s, 'TC_' || $1 || '_' || lpad(n.s::text, 3, '0'), $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14,
+         SELECT n.s, 'TC_' || $1 || '_' || lpad(n.s::text, greatest(3, length(n.s::text)), '0'), $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14,
                 $15, $16, $17, $18, $19, $20, $21, $22, $23, 'ai', $24
            FROM (SELECT nextval('qa_test_case_seq')::int AS s) n
          RETURNING id`,
@@ -266,7 +271,7 @@ export const postgresQaTestCaseRepository = {
     const fields = Object.keys(EDITABLE).filter((field) => values[field] !== undefined);
     const sets = fields.map((field, i) => `${EDITABLE[field]} = $${i + 2}`);
     sets.push('version = version + 1');
-    if (backToDraft) sets.push("status = 'draft'", 'approved_at = NULL');
+    if (backToDraft) sets.push("status = 'draft'", 'approved_at = NULL', 'approved_by = NULL');
     await run(
       `UPDATE qa_test_cases SET ${sets.join(', ')} WHERE id = $1`,
       [id, ...fields.map((field) => param(field, values[field]))],
@@ -275,12 +280,18 @@ export const postgresQaTestCaseRepository = {
     return this.findById(id, client);
   },
 
-  /** Approves the given drafts. @returns {Promise<string[]>} ids that were approved */
-  async approve(client, ids) {
+  /**
+   * Approves the given drafts. A person's approval clears "needs review"; the agent's approval keeps
+   * it, so cases nobody has looked at stay visible as needing review.
+   * @param {'person'|'agent'} approvedBy
+   * @returns {Promise<string[]>} ids that were approved
+   */
+  async approve(client, ids, approvedBy = 'person') {
     const { rows } = await run(
-      `UPDATE qa_test_cases SET status = 'approved', approved_at = now(), requires_review = false
+      `UPDATE qa_test_cases SET status = 'approved', approved_at = now(), approved_by = $2::varchar,
+              requires_review = CASE WHEN $2::varchar = 'person' THEN false ELSE requires_review END
         WHERE id = ANY($1::uuid[]) AND status = 'draft' RETURNING id`,
-      [ids],
+      [ids, approvedBy],
       client
     );
     return rows.map((row) => row.id);
@@ -288,7 +299,7 @@ export const postgresQaTestCaseRepository = {
 
   async reopen(id) {
     const { rowCount } = await run(
-      `UPDATE qa_test_cases SET status = 'draft', approved_at = NULL WHERE id = $1 AND status = 'approved'`,
+      `UPDATE qa_test_cases SET status = 'draft', approved_at = NULL, approved_by = NULL WHERE id = $1 AND status = 'approved'`,
       [id]
     );
     return rowCount > 0;

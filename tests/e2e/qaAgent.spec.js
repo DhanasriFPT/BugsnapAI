@@ -52,6 +52,8 @@ test.describe('AI QA Agent pages', () => {
     await expect(panel.getByRole('heading', { name: /After each commit/ })).toBeVisible();
     await expect(panel.getByText('No commits received yet')).toBeVisible();
     await expect(panel).toContainText('npm run qa:hook:install');
+    // This backend runs with QA_AGENT_AUTONOMOUS=false: the panel says so.
+    await expect(panel.getByTestId('commit-trigger-mode')).toHaveText('With approvals');
 
     const sent = await request.post(api('/api/qa-agent/commit-trigger'), { data: { commit: '6db45bf', branch: 'feature/instant-replay' } });
     expect([200, 202]).toContain(sent.status());

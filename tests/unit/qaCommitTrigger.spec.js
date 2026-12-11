@@ -4,6 +4,11 @@
 import { test, expect } from '@playwright/test';
 import { findRelatedFeatures, selectRunnableCases } from '../../backend/qa-agent/commitTrigger/relatedCases.js';
 import { BEGIN, END, addBlock, hookBlock, removeBlock } from '../../scripts/install-qa-commit-hook.js';
+import { MAX_CRITERIA, parseCommitMessage } from '../../backend/qa-agent/commitTrigger/commitMessage.js';
+import { validateInference } from '../../backend/qa-agent/requirementInference/schema.js';
+import { splitPatch } from '../../backend/qa-agent/git/gitClient.js';
+import { buildExecutionReport } from '../../backend/qa-agent/reports/executionReport.js';
+import { formatWait, isAiRateLimit, planAiQuotaWait } from '../../backend/qa-agent/agent/aiQuotaWait.js';
 
 const feature = (id, { files = [], modules = [], apis = [], pages = [] } = {}) => ({
   id,
@@ -121,5 +126,156 @@ test.describe('Commit trigger: post-commit hook block', () => {
     expect(updated.split(BEGIN)).toHaveLength(2);
     expect(updated).not.toContain('D:/old');
     expect(() => removeBlock(`#!/bin/sh\n${BEGIN}\necho x\n`)).toThrow(/without/);
+  });
+});
+
+test.describe('Commit trigger: acceptance criteria from the commit message', () => {
+  test('CT-09: an "Acceptance:" list becomes the criteria; the rest of the body the description; trailers are dropped', () => {
+    const body = [
+      'Adds an export button to the Bugs page.',
+      '',
+      'Acceptance:',
+      '- The Bugs page has an "Export CSV" button',
+      '* The file has one row per bug',
+      '  with its ID, title and status',
+      '1. An empty list exports only the header row',
+      '2) Export is refused while a filter is invalid',
+      '',
+      'Notes: the column order matches the table.',
+      '',
+      'Co-Authored-By: Someone <someone@example.com>',
+      'Refs: #42',
+    ].join('\n');
+    expect(parseCommitMessage(body)).toEqual({
+      description: 'Adds an export button to the Bugs page.\n\nNotes: the column order matches the table.',
+      criteria: [
+        'The Bugs page has an "Export CSV" button',
+        'The file has one row per bug with its ID, title and status',
+        'An empty list exports only the header row',
+        'Export is refused while a filter is invalid',
+      ],
+      truncated: false,
+    });
+  });
+
+  test('CT-10: header variants, an item on the header line, CRLF, checkboxes and duplicates', () => {
+    expect(parseCommitMessage('Acceptance criteria:\r\n- [ ] Saves the draft\r\n- [x] Saves the draft\r\n').criteria).toEqual(['Saves the draft']);
+    expect(parseCommitMessage('AC: Users can log out').criteria).toEqual(['Users can log out']);
+    expect(parseCommitMessage('acceptance:\nUsers can log out').criteria).toEqual(['Users can log out']);
+  });
+
+  test('CT-11: no section means no criteria, and nothing is guessed from other lists', () => {
+    const body = 'Refactor the exporter.\n\n- migration 013: new table\n- routes: two endpoints\n\nCo-Authored-By: X <x@example.com>';
+    expect(parseCommitMessage(body)).toEqual({
+      description: 'Refactor the exporter.\n\n- migration 013: new table\n- routes: two endpoints',
+      criteria: [],
+      truncated: false,
+    });
+    expect(parseCommitMessage('')).toEqual({ description: '', criteria: [], truncated: false });
+    // A body made only of trailers has no description.
+    expect(parseCommitMessage('Signed-off-by: A <a@example.com>').description).toBe('');
+  });
+
+  test('CT-12: the section ends at a blank line followed by text or at another heading; limits are applied', () => {
+    const ended = parseCommitMessage('Acceptance:\n- One\n\nMore description.\n- not a criterion');
+    expect(ended.criteria).toEqual(['One']);
+    expect(ended.description).toBe('More description.\n- not a criterion');
+    const heading = parseCommitMessage('Acceptance:\n- One\nOut of scope:\n- Two');
+    expect(heading.criteria).toEqual(['One']);
+
+    const many = parseCommitMessage(`Acceptance:\n${Array.from({ length: MAX_CRITERIA + 5 }, (_, i) => `- Item ${i + 1}`).join('\n')}`);
+    expect(many.criteria).toHaveLength(MAX_CRITERIA);
+    expect(many.truncated).toBe(true);
+    const long = parseCommitMessage(`Acceptance:\n- ${'x'.repeat(1200)}`);
+    expect(long.criteria[0]).toHaveLength(1000);
+    expect(long.truncated).toBe(true);
+  });
+});
+
+test.describe('Fully automatic mode: inferred requirements, patches and report labels', () => {
+  const answer = (o = {}) =>
+    JSON.stringify({
+      summary: 'Adds a CSV export.',
+      requirements: 'Users can export bugs.',
+      acceptanceCriteria: ['The Bugs page has an Export button', 'The Bugs page has an Export button'],
+      testingScope: 'Bugs page.',
+      openQuestions: [],
+      noBehaviourReason: '',
+      confidence: 'medium',
+      ...o,
+    });
+
+  test('CT-13: inferred requirements are checked strictly; duplicates are merged; no criteria needs a reason', () => {
+    expect(validateInference(answer()).acceptanceCriteria).toEqual(['The Bugs page has an Export button']);
+    expect(validateInference(answer({ acceptanceCriteria: [], noBehaviourReason: 'Only refactoring.' })).noBehaviourReason).toBe('Only refactoring.');
+    expect(() => validateInference(answer({ acceptanceCriteria: [] }))).toThrow(/without a noBehaviourReason/);
+    expect(() => validateInference(answer({ confidence: 'certain' }))).toThrow(/confidence/);
+    expect(() => validateInference(answer({ acceptanceCriteria: Array.from({ length: 11 }, (_, i) => `C${i}`) }))).toThrow(/more than 10/);
+    expect(() => validateInference(answer({ summary: '' }))).toThrow(/summary is empty/);
+    expect(() => validateInference('{"summary": ')).toThrow(/not valid JSON/);
+  });
+
+  test('CT-14: the patch sent to the AI leaves out secrets, lock files and binaries, and is size-limited', () => {
+    const diff = (file, body) => `diff --git a/${file} b/${file}\nindex 1..2 100644\n--- a/${file}\n+++ b/${file}\n${body}\n`;
+    const output = [
+      diff('src/a.js', '@@ -1 +1 @@\n-old\n+new'),
+      diff('backend/.env', '@@ -1 +1 @@\n-KEY=1\n+KEY=2'),
+      diff('certs/server.pem', '@@ -1 +1 @@\n+---'),
+      diff('package-lock.json', '@@ -1 +1 @@\n+{}'),
+      `diff --git a/logo.png b/logo.png\nBinary files a/logo.png and b/logo.png differ\n`,
+      diff('src/big.js', `@@ -1 +1 @@\n+${'x'.repeat(500)}`),
+      diff('src/late.js', '@@ -1 +1 @@\n+late'),
+    ].join('');
+    const result = splitPatch(output, { maxPerFile: 100, maxTotal: 125 });
+    expect(result.files.map((f) => f.path)).toEqual(['src/a.js', 'src/big.js']);
+    expect(result.files[0].patch).toBe('@@ -1 +1 @@\n-old\n+new');
+    expect(result.files[1].patch.endsWith('… (cut)')).toBe(true);
+    expect(result.files[1].truncated).toBe(true);
+    expect(result.omitted).toEqual(['backend/.env', 'certs/server.pem', 'package-lock.json', 'logo.png', 'src/late.js']);
+    expect(result.truncated).toBe(true);
+  });
+
+  test('CT-15: the report says what no person checked: inferred requirements, agent approvals, agent bugs', () => {
+    const run = {
+      id: 'run-1', runKey: 'RUN-001', status: 'failed', testCaseIds: ['c1', 'c2'], approvedDestructive: [],
+      totals: { total: 2, passed: 1, failed: 1, skipped: 0, errors: 0 }, environment: {}, build: {},
+      scope: { features: [{ id: 'f1', featureKey: 'FEAT-009', name: 'Commit abc', requirementsSource: 'ai_inferred', acceptanceCriteria: [{ id: 'AC-1', text: 'x' }],
+        testCases: { total: 2, approved: 2, approvedByAgent: 2, manual: 0, automated: 2 } }] },
+    };
+    const result = (id, status) => ({ id: `r${id}`, testCaseId: `c${id}`, caseKey: `TC_${id}`, title: `Case ${id}`, status, artifacts: [], steps: [], errorMessage: status === 'failed' ? 'Error: x' : '', testCase: { requirementRefs: ['AC-1'] } });
+    const defects = new Map([['r2', { captureId: 'cap-1', captureStatus: 'draft', linkedExisting: false, createdBy: 'agent' }]]);
+    const report = buildExecutionReport({ run, results: [result(1, 'passed'), result(2, 'failed')], analyses: new Map(), defects, links: { api: 'http://a', app: 'http://b' } });
+    expect(report.risks.join(' ')).toContain('The requirements of FEAT-009 were inferred by the AI from the code change and not verified by a person');
+    expect(report.risks.join(' ')).toContain('2 test cases in scope were approved by the agent, not reviewed by a person.');
+    expect(report.recommendations.join(' ')).toContain('Review the 1 bug the agent created automatically');
+    expect(report.features[0].requirementsSource).toBe('ai_inferred');
+    expect(report.defects.items[0].createdBy).toBe('agent');
+
+    // A run a person approved says none of this.
+    const reviewed = buildExecutionReport({
+      run: { ...run, scope: { features: [{ ...run.scope.features[0], requirementsSource: 'person', testCases: { ...run.scope.features[0].testCases, approvedByAgent: 0 } }] } },
+      results: [result(1, 'passed')], analyses: new Map(), defects: new Map(), links: { api: 'http://a', app: 'http://b' },
+    });
+    expect(reviewed.risks.join(' ')).not.toMatch(/inferred by the AI|approved by the agent/);
+  });
+
+  test('CT-16: a used-up AI quota makes a fully automatic run wait as long as the provider asks, within a limit', () => {
+    const now = Date.parse('2026-12-11T05:00:00Z');
+    const hour = 60 * 60_000;
+    // Gemini's daily quota: "retry in 29960 s" → resume about 8 h 20 min later (plus a 5 s margin).
+    const daily = planAiQuotaWait({ retryAfterSeconds: 29_960, now, since: null, maxWaitMs: 25 * hour });
+    expect(daily).toMatchObject({ giveUp: false, since: '2026-12-11T05:00:00.000Z', delayMs: 29_965_000 });
+    expect(daily.resumeAt).toBe(new Date(now + 29_965_000).toISOString());
+    // No delay given: one minute.
+    expect(planAiQuotaWait({ now, maxWaitMs: hour }).delayMs).toBe(65_000);
+    // Waiting started earlier keeps its start; past the limit it gives up and says how long it waited.
+    const since = new Date(now - 24 * hour).toISOString();
+    expect(planAiQuotaWait({ retryAfterSeconds: 60, now, since, maxWaitMs: 25 * hour })).toMatchObject({ giveUp: false, since });
+    expect(planAiQuotaWait({ retryAfterSeconds: 2 * 3600, now, since, maxWaitMs: 25 * hour })).toEqual({ giveUp: true, since, waitedMs: 24 * hour });
+    // A start in the future or not a date counts as now.
+    expect(planAiQuotaWait({ retryAfterSeconds: 1, now, since: 'garbage', maxWaitMs: hour }).since).toBe('2026-12-11T05:00:00.000Z');
+    expect(isAiRateLimit({ code: 'AI_RATE_LIMITED' })).toBe(true);
+    expect(isAiRateLimit({ code: 'AI_TIMEOUT' })).toBe(false);
+    expect([formatWait(12_000), formatWait(4 * 60_000), formatWait(29_965_000), formatWait(2 * hour)]).toEqual(['12 s', '4 min', '8 h 19 min', '2 h']);
   });
 });

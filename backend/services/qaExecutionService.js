@@ -134,9 +134,12 @@ async function runScope(cases) {
       featureKey: feature.featureKey,
       name: feature.name,
       acceptanceCriteria: (feature.acceptanceCriteria || []).map((item) => ({ id: item.id, text: item.text })),
+      // person | commit_message | ai_inferred: reports say when requirements were not written by a person.
+      requirementsSource: feature.requirementsSource || 'person',
       testCases: {
         total: all.length,
         approved: approved.length,
+        approvedByAgent: approved.filter((c) => c.approvedBy === 'agent').length,
         manual: approved.filter((c) => c.automationFeasibility === 'manual_required').length,
         automated: approved.filter((c) => {
           const script = scripts.get(c.id);

@@ -99,6 +99,9 @@ async function inspectPages(paths) {
       cwd: path.dirname(INSPECTOR),
       env: minimalEnv(),
       timeoutMs: 90_000,
+      // The answer is one line of up to MAX_PAGES snapshots of 8000 characters (more once JSON-escaped):
+      // the default 20,000-character log kept only its end and lost the @@PAGES@@ marker.
+      logMax: 400_000,
     });
     const marker = result.log.lastIndexOf('@@PAGES@@');
     if (result.code !== 0 || marker === -1) {
@@ -194,7 +197,7 @@ export async function generateAutomation(body) {
       let ai;
       let plans;
       try {
-        ai = await generateJson({ systemInstruction: SYSTEM_INSTRUCTION, prompt: buildAutomationPrompt(context), responseSchema: PLAN_SCHEMA });
+        ai = await generateJson({ systemInstruction: SYSTEM_INSTRUCTION, prompt: buildAutomationPrompt(context), responseSchema: PLAN_SCHEMA, timeoutMs: config.qaAgent.aiTimeoutMs });
         plans = parsePlanAnswer(ai.text, cases.map((c) => c.caseKey));
       } catch (error) {
         throw toAiError(error, feature.id, {

@@ -1,7 +1,7 @@
 // Table of test cases with optional row selection (for bulk approve / regenerate / delete).
 import { Link } from 'react-router-dom';
 import { SCENARIO_TYPE_LABELS, TEST_TYPE_LABELS, FEASIBILITY_LABELS } from './qaLabels.js';
-import { CaseStatusBadge, DestructiveBadge, PriorityBadge, ReviewBadge } from './TestCaseBadges.jsx';
+import { AgentApprovedBadge, CaseStatusBadge, DestructiveBadge, PriorityBadge, ReviewBadge } from './TestCaseBadges.jsx';
 
 /**
  * @param {object[]} props.testCases
@@ -58,6 +58,7 @@ function TestCaseTable({ testCases, selected, onSelect, showFeature = true }) {
                 <span className="cell-id">{testCase.caseKey}</span>
                 <span className="qa-badges">
                   <ReviewBadge testCase={testCase} />
+                  <AgentApprovedBadge testCase={testCase} />
                   <DestructiveBadge testCase={testCase} />
                 </span>
               </td>

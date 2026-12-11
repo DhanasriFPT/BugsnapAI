@@ -134,8 +134,14 @@ const EMPTY_DETECTION = {
   source: 'manual', gitRef: {}, changedFiles: [], impactedModules: [], relatedApis: [], uiPages: [], relatedTests: [],
 };
 
-/** POST /api/qa-agent/features */
-export async function createFeature(body) {
+const REQUIREMENT_FIELDS = ['description', 'requirements', 'acceptanceCriteria', 'testingScope'];
+
+/**
+ * POST /api/qa-agent/features
+ * @param {object} [internal] - set by the backend only, never from a request:
+ *   requirementsSource "commit_message" when the commit hook took the requirements from the message.
+ */
+export async function createFeature(body, { requirementsSource = 'person' } = {}) {
   const { data, detection } = validateFeatureCreate(body);
   const detected = detection ? await runDetection(detection) : null;
   const facts = detected
@@ -149,7 +155,7 @@ export async function createFeature(body) {
         relatedTests: detected.relatedTests,
       }
     : EMPTY_DETECTION;
-  const feature = { ...data, ...facts };
+  const feature = { ...data, ...facts, requirementsSource };
   return qaFeatureRepository.create({
     ...feature,
     ...riskFields(detected?.risk, data.riskLevel),
@@ -171,15 +177,19 @@ export async function getFeature(id) {
   return feature;
 }
 
-/** PUT /api/qa-agent/features/:id */
-export async function updateFeature(id, body) {
+/**
+ * PUT /api/qa-agent/features/:id. A person editing the requirements makes them the person's;
+ * the agent passes requirementsSource "ai_inferred" when it writes inferred requirements.
+ */
+export async function updateFeature(id, body, { requirementsSource = 'person' } = {}) {
   assertValidId(id);
   const changes = validateFeatureUpdate(body);
   const current = await qaFeatureRepository.findById(id);
   if (!current) throw notFound(id);
 
-  const next = { ...current, ...changes };
   const values = { ...changes };
+  if (REQUIREMENT_FIELDS.some((field) => field in changes)) values.requirementsSource = requirementsSource;
+  const next = { ...current, ...values };
   delete values.riskLevel;
   if ('riskLevel' in changes) {
     const estimate = current.risk.estimate ? { level: current.risk.estimate, reasons: current.risk.reasons } : null;

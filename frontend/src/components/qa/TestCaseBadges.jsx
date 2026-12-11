@@ -22,6 +22,16 @@ export function ReviewBadge({ testCase }) {
   );
 }
 
+/** Approved by the fully automatic agent, not by a person. */
+export function AgentApprovedBadge({ testCase }) {
+  if (testCase.status !== 'approved' || testCase.approvedBy !== 'agent') return null;
+  return (
+    <span className="pill pill-warn" title="Approved automatically by the agent (fully automatic mode). No person has reviewed it." data-testid="agent-approved">
+      Approved by agent
+    </span>
+  );
+}
+
 export function DestructiveBadge({ testCase }) {
   if (!testCase.destructive) return null;
   return <span className="pill pill-bad" title="Deletes or changes shared data. Needs approval before it can run.">Destructive</span>;

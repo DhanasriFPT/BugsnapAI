@@ -3788,12 +3788,19 @@ a.cell-title:focus-visible {
 
 /* AI QA Agent: "After each commit" panel on the overview */
 .qa-trigger-commit {
-  min-width: 240px;
+  min-width: 200px;
 }
 
 .qa-trigger-result {
-  min-width: 260px;
-  max-width: 460px;
+  min-width: 220px;
+  max-width: 380px;
+  white-space: normal;
+  line-height: 1.5;
+}
+
+.qa-trigger-agent {
+  min-width: 180px;
+  max-width: 300px;
   white-space: normal;
   line-height: 1.5;
 }

@@ -28,7 +28,9 @@ const TARGET_ACTIONS = ['click', 'fill', 'select', 'check', 'uncheck', 'press', 
 
 export const PLAN_LIMITS = Object.freeze({ steps: 40, description: 200, name: 200, value: 500, path: 300, body: 4000, reason: 400 });
 
-const text = (description, maxLength) => ({ type: Type.STRING, description, maxLength: String(maxLength) });
+// Limits are stated in descriptions rather than maxLength/maxItems (Gemini rejects schemas with many
+// nested limits as "too many states for serving"); validatePlan() enforces them.
+const text = (description, maxLength) => ({ type: Type.STRING, description: `${description} At most ${maxLength} characters.` });
 const choice = (values, description) => ({ type: Type.STRING, enum: values, format: 'enum', description });
 const object = (properties, description) => ({
   type: Type.OBJECT,
@@ -38,17 +40,24 @@ const object = (properties, description) => ({
   ...(description && { description }),
 });
 
+// Gemini rejects empty strings in an enum, so "not applicable" is the word NONE in the schema.
+// normaliseStep() turns it back into '' before validation ('' is accepted too).
+export const NONE = 'none';
+const NONE_FIELDS = ['targetBy', 'targetRole', 'key', 'method'];
+const normaliseStep = (step) =>
+  isObject(step) ? { ...step, ...Object.fromEntries(NONE_FIELDS.filter((f) => step[f] === NONE).map((f) => [f, ''])) } : step;
+
 const STEP = object({
   caseStep: { type: Type.INTEGER, description: 'The test case step (1-based) this implements; 0 for setup.' },
   description: text('What this step does, in plain words.', PLAN_LIMITS.description),
   action: choice(ACTIONS, 'The action.'),
-  targetBy: choice(['', ...TARGET_KINDS], 'How to find the element; empty for goto, expectUrl, apiRequest, expectResponseText.'),
-  targetRole: choice(['', ...ROLES], 'ARIA role when targetBy is "role"; otherwise empty.'),
+  targetBy: choice([NONE, ...TARGET_KINDS], 'How to find the element; none for goto, expectUrl, apiRequest, expectResponseText.'),
+  targetRole: choice([NONE, ...ROLES], 'ARIA role when targetBy is "role"; otherwise none.'),
   targetName: text('Accessible name, label, text, test id or placeholder, copied exactly from the page snapshot.', PLAN_LIMITS.name),
   value: text('fill/select: the value. expectText/expectResponseText: the text expected. press: empty.', PLAN_LIMITS.value),
-  key: choice(['', ...KEYS], 'press: the key; otherwise empty.'),
+  key: choice([NONE, ...KEYS], 'press: the key; otherwise none.'),
   path: text('goto/expectUrl: a path on the app such as "/qa-agent". apiRequest: a path starting with "/api/".', PLAN_LIMITS.path),
-  method: choice(['', ...METHODS], 'apiRequest: the HTTP method; otherwise empty.'),
+  method: choice([NONE, ...METHODS], 'apiRequest: the HTTP method; otherwise none.'),
   body: text('apiRequest: JSON object body as text, or empty.', PLAN_LIMITS.body),
   expectedStatus: { type: Type.INTEGER, description: 'apiRequest: the expected HTTP status; otherwise 0.' },
 });
@@ -56,13 +65,12 @@ const STEP = object({
 export const PLAN_SCHEMA = object({
   testCases: {
     type: Type.ARRAY,
-    maxItems: '20',
-    description: 'One plan per caseKey requested.',
+    description: 'One plan per caseKey requested. At most 20 items.',
     items: object({
       caseKey: text('The caseKey of the test case.', 40),
       automatable: { type: Type.BOOLEAN, description: 'False when the supported steps cannot perform and check the test.' },
       reason: text('Why it cannot be automated; empty when automatable.', PLAN_LIMITS.reason),
-      steps: { type: Type.ARRAY, maxItems: String(PLAN_LIMITS.steps), items: STEP, description: 'The steps, in order.' },
+      steps: { type: Type.ARRAY, items: STEP, description: `The steps, in order. At most ${PLAN_LIMITS.steps} items.` },
     }),
   },
 });
@@ -93,7 +101,7 @@ export function validatePlan(raw, caseStepCount) {
 
   let mutating = false;
   let hasCheck = false;
-  const steps = raw.steps.slice(0, PLAN_LIMITS.steps).map((step, i) => {
+  const steps = raw.steps.slice(0, PLAN_LIMITS.steps).map(normaliseStep).map((step, i) => {
     const at = `step ${i + 1}`;
     if (!isObject(step)) {
       problems.push(`${at} must be an object`);

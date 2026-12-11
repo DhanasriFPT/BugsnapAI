@@ -8,7 +8,17 @@
 //   - bugs are prepared, never created automatically: a person creates them from the run page.
 // Progress is stored after every change, so the job can be followed live, cancelled, retried from the
 // stage that failed, and resumed after the backend restarted.
+//
+// Fully automatic jobs (options.autonomous, started only by the commit trigger when QA_AGENT_AUTONOMOUS
+// is on, never from a request) take those decisions themselves and record that they did: test cases are
+// approved by "agent", data-changing tests are approved for the isolated QA instance, and bugs are
+// created for failures the analysis classifies as product defects. When the commit message has no
+// acceptance criteria, their first stage infers the requirements from the code change with the AI.
+// When the AI provider refuses a request (rate limit or used-up daily quota), they do not fail: they
+// wait for the time the provider asks for (status "waiting", reason "ai_quota", stored in the database)
+// and resume from the same stage by themselves, also after a backend restart.
 import config from '../config/env.js';
+import { withTransaction } from '../db/pool.js';
 import { qaAgentJobRepository, qaAutomationRepository, qaFeatureRepository, qaTestCaseRepository } from '../repositories/index.js';
 import { AppError, NotFoundError, ValidationError } from '../utils/errors.js';
 import { assessFeatureForGeneration } from '../qa-agent/testGenerator/context.js';
@@ -17,14 +27,22 @@ import { failureSignature } from '../qa-agent/failureAnalysis/signals.js';
 import { generateForFeature } from './qaTestCaseService.js';
 import { MAX_AUTOMATE, generateAutomation, readiness } from './qaAutomationService.js';
 import { cancelRun, startRun } from './qaExecutionService.js';
-import { analyzeFailure } from './qaFailureService.js';
+import { analyzeFailure, createDefect } from './qaFailureService.js';
 import { getReport } from './qaReportService.js';
+import { inferRequirements } from './qaRequirementInferenceService.js';
+import { runGit } from '../qa-agent/git/gitClient.js';
+import { AI_QUOTA, formatWait, isAiRateLimit, planAiQuotaWait } from '../qa-agent/agent/aiQuotaWait.js';
 
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const ACTIVE_RUN = ['queued', 'starting', 'running'];
 const FAILED = ['failed', 'timed_out', 'error'];
 const MAX_ANALYSES = 10;
 const POLL_MS = 1000;
+// Fully automatic jobs wait while another run uses the QA instance, instead of failing.
+export const busyWait = { retryMs: 5000, giveUpMs: 30 * 60_000 };
+
+// Only in fully automatic runs for a commit without written acceptance criteria.
+export const INFER_STAGE = ['infer', 'Infer requirements from the commit (AI)'];
 
 export const STAGES = [
   ['analyze', 'Analyse the feature'],
@@ -63,6 +81,28 @@ async function loadFeature(job) {
 }
 
 const stageImpl = {
+  async infer(job) {
+    const feature = await loadFeature(job);
+    if (feature.acceptanceCriteria.length > 0) {
+      return { status: 'skipped', message: 'The feature already has acceptance criteria: nothing to infer.' };
+    }
+    const commit = job.options.inferFromCommit;
+    const body = await runGit(['log', '-1', '--format=%b', commit.commit]);
+    const inferred = await inferRequirements(feature, { ...commit, body });
+    if (!inferred.criteria) {
+      // Nothing observable to test (e.g. a refactoring): the run ends here, without test cases.
+      return {
+        status: 'done',
+        stop: true,
+        message: `No test cases generated: the AI found no behaviour a user or API client could observe. ${inferred.noBehaviourReason}`.trim(),
+      };
+    }
+    return {
+      status: 'done',
+      message: `${inferred.criteria} acceptance criteria inferred by the AI from the code change (${inferred.confidence} confidence, not verified by a person).`,
+    };
+  },
+
   async analyze(job) {
     const feature = await loadFeature(job);
     const assessment = assessFeatureForGeneration(feature);
@@ -93,6 +133,11 @@ const stageImpl = {
   async approve(job, stage) {
     const cases = await qaTestCaseRepository.list({ featureId: job.featureId });
     const drafts = cases.filter((c) => c.status === 'draft');
+    if (drafts.length > 0 && job.options.autonomous) {
+      // No person in this mode: the agent approves its own drafts, recorded as approved by "agent".
+      const ids = await withTransaction((client) => qaTestCaseRepository.approve(client, drafts.map((c) => c.id), 'agent'));
+      return this.approveSelected(job, await qaTestCaseRepository.list({ featureId: job.featureId }), ids.length);
+    }
     if (drafts.length > 0 && !stage.continued) {
       return {
         status: 'waiting',
@@ -100,6 +145,12 @@ const stageImpl = {
         waitingFor: { stage: 'approve', drafts: drafts.map(brief) },
       };
     }
+    return this.approveSelected(job, cases, 0);
+  },
+
+  /** Selects the approved, automatable test cases of the feature for this job. */
+  async approveSelected(job, cases, autoApproved) {
+    const drafts = cases.filter((c) => c.status === 'draft');
     const approved = cases.filter((c) => c.status === 'approved' && c.automationFeasibility === 'automatable');
     if (approved.length === 0) {
       throw new AppError(409, 'No approved test case can be automated: approve test cases first (manual-only cases are not automated).', undefined, { code: 'NOTHING_APPROVED' });
@@ -108,6 +159,7 @@ const stageImpl = {
     job.testCaseIds = selected.map((c) => c.id);
     const manual = cases.filter((c) => c.status === 'approved' && c.automationFeasibility === 'manual_required').length;
     const notes = [
+      autoApproved ? `${autoApproved} approved automatically by the agent, not reviewed by a person` : '',
       drafts.length ? `${plural(drafts.length, 'draft')} not approved, left out` : '',
       manual ? `${manual} manual-only` : '',
       approved.length > selected.length ? `${approved.length - selected.length} over the limit of ${selected.length}` : '',
@@ -157,6 +209,14 @@ const stageImpl = {
     const scripts = await qaAutomationRepository.scriptsFor(job.testCaseIds);
     const needApproval = cases.filter((c) => readiness(c, scripts.get(c.id)).needsApproval);
     if (needApproval.length === 0) return { status: 'skipped', message: 'No destructive or data-changing tests.' };
+    if (job.options.autonomous) {
+      // They only ever run on the isolated QA instance, whose database is emptied before every run.
+      job.options.approvedDestructive = [...new Set([...(job.options.approvedDestructive || []), ...needApproval.map((c) => c.id)])];
+      return {
+        status: 'done',
+        message: `${plural(needApproval.length, 'data-changing test')} approved automatically by the agent for the isolated QA instance (${needApproval.map((c) => c.caseKey).join(', ')}).`,
+      };
+    }
     if (!stage.continued) {
       return {
         status: 'waiting',
@@ -178,12 +238,13 @@ const stageImpl = {
     let run = job.runId ? await qaAutomationRepository.findRun(job.runId) : null;
     if (!run || (!ACTIVE_RUN.includes(run.status) && stage.attempts > 1 && run.totals.passed + run.totals.failed === 0)) {
       const feature = await loadFeature(job);
-      run = await startRun({
+      const request = {
         testCaseIds: job.testCaseIds,
         approveDestructive: (job.options.approvedDestructive || []).filter((id) => job.testCaseIds.includes(id)),
         executedBy: job.options.executedBy || '',
         testSuite: `${job.jobKey}: ${feature.featureKey} ${feature.name}`.slice(0, 200),
-      });
+      };
+      run = job.options.autonomous ? await startWhenFree(job, stage, state, request) : await startRun(request);
       job.runId = run.id;
       await qaAgentJobRepository.save(job);
     }
@@ -234,6 +295,9 @@ const stageImpl = {
         await analyzeFailure(job.runId, result.id);
         done += 1;
       } catch (error) {
+        // Fully automatic: wait for the AI quota (analyses done so far are kept) rather than leave
+        // failures unanalysed, which would also keep their bugs from being created.
+        if (job.options.autonomous && isAiRateLimit(error)) throw error;
         errors.push({ caseKey: result.caseKey, message: error.message });
       }
     }
@@ -247,7 +311,7 @@ const stageImpl = {
     };
   },
 
-  async defects(job) {
+  async defects(job, stage, state) {
     const results = (await qaAutomationRepository.resultsOf(job.runId)).filter((r) => FAILED.includes(r.status));
     if (results.length === 0) return { status: 'skipped', message: 'No failures, so no bugs to report.' };
     const ids = results.map((r) => r.id);
@@ -267,6 +331,7 @@ const stageImpl = {
       else if (analysis && !['product_defect', 'unknown'].includes(analysis.classification)) notDefects.push(entry);
       else proposed.push(entry);
     }
+    if (job.options.autonomous) return createDefectsAutomatically(job, state, { proposed, reported, notDefects });
     return {
       status: 'done',
       message:
@@ -288,10 +353,65 @@ const stageImpl = {
   },
 };
 
+/** Fully automatic jobs: start the run, waiting while another run uses the QA instance. */
+async function startWhenFree(job, stage, state, request) {
+  const giveUpAt = Date.now() + busyWait.giveUpMs;
+  for (;;) {
+    try {
+      return await startRun(request);
+    } catch (error) {
+      if (error.code !== 'RUN_IN_PROGRESS' || Date.now() >= giveUpAt) throw error;
+      if (state.cancelled) throw new CancelledError('Cancelled by a person.');
+      if (!stage.message) {
+        stage.message = 'Another test run is using the QA instance: waiting for it to finish.';
+        await qaAgentJobRepository.save(job);
+      }
+      await sleep(busyWait.retryMs);
+    }
+  }
+}
+
+/**
+ * Fully automatic jobs: a BugSnap bug for each failure the analysis classified as a product defect
+ * (an earlier bug for the same failure is linked instead). Failures without a clear classification
+ * ("unknown" or not analysed) are left for a person; test issues and environment problems never
+ * become bugs. Nothing is sent to Jira or FlowPilot.
+ */
+async function createDefectsAutomatically(job, state, { proposed, reported, notDefects }) {
+  const created = [];
+  const linked = [];
+  const leftForPerson = [];
+  const errors = [];
+  for (const entry of proposed) {
+    if (state.cancelled) throw new CancelledError('Cancelled during defect creation.');
+    if (entry.classification !== 'product_defect') {
+      leftForPerson.push(entry);
+      continue;
+    }
+    try {
+      const { defect, created: isNew } = await createDefect(job.runId, entry.resultId, {}, { createdBy: 'agent' });
+      (isNew ? created : linked).push({ ...entry, captureId: defect.captureId });
+    } catch (error) {
+      errors.push({ ...entry, message: error.message });
+    }
+  }
+  return {
+    status: 'done',
+    message:
+      `${plural(created.length, 'bug')} created automatically for product defects` +
+      `${linked.length ? `, ${linked.length} linked to an existing bug` : ''}, ${reported.length} already reported, ` +
+      `${plural(notDefects.length, 'failure')} not classified as a product defect` +
+      `${leftForPerson.length ? `, ${leftForPerson.length} unclear (left for a person on the run page)` : ''}` +
+      `${errors.length ? `; ${errors.length} could not be created: ${errors[0].message}` : ''}.`,
+    details: { created, linked, reported, notDefects, leftForPerson, errors },
+  };
+}
+
 // ---------- Driving a job ----------
 
-function newStages() {
-  return STAGES.map(([key, label]) => ({ key, label, status: 'pending', startedAt: null, finishedAt: null, message: '', attempts: 0 }));
+function newStages(options = {}) {
+  const stages = options.inferFromCommit ? [INFER_STAGE, ...STAGES] : STAGES;
+  return stages.map(([key, label]) => ({ key, label, status: 'pending', startedAt: null, finishedAt: null, message: '', attempts: 0 }));
 }
 
 async function drive(job, state) {
@@ -317,15 +437,41 @@ async function drive(job, state) {
       }
       stage.status = outcome.status;
       stage.finishedAt = new Date().toISOString();
+      if (job.options.aiQuotaSince) delete job.options.aiQuotaSince; // progress: the wait limit starts again
+      if (outcome.stop) {
+        for (const later of job.stages) {
+          if (later.status === 'pending') Object.assign(later, { status: 'skipped', message: 'Not needed: there is nothing to test.' });
+        }
+      }
       await qaAgentJobRepository.save(job);
     }
     job.status = 'completed';
     job.currentStage = '';
     await qaAgentJobRepository.save(job);
     console.log(`[BugSnap AI] QA Agent ${job.jobKey} completed.`);
-  } catch (error) {
+  } catch (caught) {
+    let error = caught;
     const stage = job.stages.find((s) => s.status === 'running');
     const cancelled = error instanceof CancelledError || state.cancelled;
+    if (!cancelled && stage && job.options.autonomous && isAiRateLimit(error)) {
+      const plan = planAiQuotaWait({
+        retryAfterSeconds: error.retryAfterSeconds,
+        now: Date.now(),
+        since: job.options.aiQuotaSince,
+        maxWaitMs: config.qaAgent.aiQuotaMaxWaitMs,
+      });
+      if (!plan.giveUp) {
+        await waitForAiQuota(job, stage, plan, error);
+        return;
+      }
+      error = new AppError(
+        429,
+        `The AI service kept refusing requests (rate limit or used-up quota) for ${formatWait(plan.waitedMs)} without progress, ` +
+          `longer than QA_AGENT_AI_QUOTA_MAX_WAIT_MS allows. Retry this agent run when the quota is available again.`,
+        undefined,
+        { code: 'AI_RATE_LIMITED' }
+      );
+    }
     if (stage) Object.assign(stage, { status: cancelled ? 'cancelled' : 'failed', finishedAt: new Date().toISOString(), message: error.message });
     job.status = cancelled ? 'cancelled' : 'failed';
     job.errorMessage = cancelled ? 'Cancelled by a person.' : error.message;
@@ -350,6 +496,76 @@ async function launch(job) {
   drive(job, state)
     .catch((error) => console.error(`[BugSnap AI] QA Agent ${job.jobKey}: ${error.message}`))
     .finally(() => active.delete(job.id));
+}
+
+// ---------- Waiting for the AI quota (fully automatic runs) ----------
+
+/** jobId → timer that resumes a job waiting for the AI quota */
+const resumeTimers = new Map();
+const MAX_TIMER_MS = 2_147_000_000; // setTimeout's limit (~24.8 days)
+
+/** Saves the job as waiting for the AI quota and arms the timer that resumes it. */
+async function waitForAiQuota(job, stage, plan, error) {
+  Object.assign(stage, {
+    status: 'waiting',
+    finishedAt: null,
+    aiQuotaWaits: (stage.aiQuotaWaits || 0) + 1,
+    message:
+      `The AI service refused the request (rate limit or used-up quota). The agent resumes this stage by itself ` +
+      `in about ${formatWait(plan.delayMs)}, when the provider allows requests again.`,
+  });
+  job.status = 'waiting';
+  job.waitingFor = { stage: stage.key, reason: AI_QUOTA, resumeAt: plan.resumeAt, since: plan.since };
+  job.options.aiQuotaSince = plan.since;
+  await qaAgentJobRepository.save(job);
+  console.warn(
+    `[BugSnap AI] QA Agent ${job.jobKey}: the AI quota is used up at "${stage.key}" (${error.logMessage || error.message}); ` +
+      `resuming at ${plan.resumeAt}.`
+  );
+  scheduleAiResume(job.id, plan.resumeAt);
+}
+
+function scheduleAiResume(jobId, resumeAt) {
+  clearTimeout(resumeTimers.get(jobId));
+  const delay = Math.min(Math.max(Date.parse(resumeAt) - Date.now(), 0), MAX_TIMER_MS);
+  const timer = setTimeout(() => {
+    resumeTimers.delete(jobId);
+    resumeAfterAiQuota(jobId).catch((error) => console.error(`[BugSnap AI] QA Agent: could not resume agent run ${jobId}: ${error.message}`));
+  }, delay);
+  timer.unref?.();
+  resumeTimers.set(jobId, timer);
+}
+
+const soon = (ms) => new Date(Date.now() + ms).toISOString();
+
+async function resumeAfterAiQuota(jobId) {
+  const job = await qaAgentJobRepository.find(jobId);
+  // Cancelled, continued by a person, or deleted meanwhile: nothing to do.
+  if (!job || job.status !== 'waiting' || job.waitingFor?.reason !== AI_QUOTA) return;
+  // It waited again since this timer was set (e.g. after "Try now"): wait for the newer time.
+  if (Date.parse(job.waitingFor.resumeAt) > Date.now() + 1000) return scheduleAiResume(jobId, job.waitingFor.resumeAt);
+  if (active.has(job.id)) return scheduleAiResume(jobId, soon(1000));
+  try {
+    await assertCanWork(job);
+  } catch (error) {
+    if (error.code === 'AGENT_BUSY') return scheduleAiResume(jobId, soon(busyWait.retryMs)); // one agent run works at a time
+    console.error(`[BugSnap AI] QA Agent ${job.jobKey} could not resume after waiting for the AI quota: ${error.message}`);
+    return;
+  }
+  const stage = job.stages.find((s) => s.status === 'waiting');
+  if (stage) stage.status = 'pending';
+  job.waitingFor = null;
+  console.log(`[BugSnap AI] QA Agent ${job.jobKey}: resuming "${stage?.key}" after waiting for the AI quota.`);
+  await launch(job);
+}
+
+/** At backend start: re-arms the timers of fully automatic runs that were waiting for the AI quota. */
+export async function resumeAgentRunsWaitingForAi() {
+  if (config.qaAgent.executionDisabled) return 0;
+  const jobs = await qaAgentJobRepository.waitingForAi();
+  for (const job of jobs) scheduleAiResume(job.id, job.waitingFor.resumeAt || soon(0));
+  if (jobs.length) console.log(`[BugSnap AI] QA Agent: ${jobs.length} agent run(s) waiting for the AI quota will resume by themselves.`);
+  return jobs.length;
 }
 
 async function assertCanWork(job) {
@@ -379,6 +595,23 @@ function validateStart(body) {
   return { featureId: body.featureId, options: { executedBy: executedBy.trim(), generate, analyseFailures: body.analyseFailures !== false, approvedDestructive: [] } };
 }
 
+/**
+ * Fully automatic agent run for a feature (commit trigger only; not reachable from a request).
+ * @returns {Promise<object>} the job, already working
+ */
+export async function startAutonomousJob(featureId, executedBy = 'Commit hook', { inferFromCommit = null } = {}) {
+  if (!(await qaFeatureRepository.findById(featureId))) throw new NotFoundError(`Feature ${featureId} was not found.`);
+  await assertCanWork(null);
+  const open = await qaAgentJobRepository.openForFeature(featureId);
+  if (open) throw new AppError(409, `${open.jobKey} is already open for this feature.`, undefined, { code: 'AGENT_JOB_OPEN' });
+  const options = { executedBy, generate: 'if-none', analyseFailures: true, approvedDestructive: [], autonomous: true };
+  // { commit, shortSha, subject }: the requirements are inferred from this commit first.
+  if (inferFromCommit) options.inferFromCommit = inferFromCommit;
+  const job = await qaAgentJobRepository.create({ featureId, stages: newStages(options), options });
+  await launch(job);
+  return job;
+}
+
 /** POST /api/qa-agent/agent/jobs → 202 */
 export async function startJob(body) {
   const { featureId, options } = validateStart(body);
@@ -406,7 +639,10 @@ export async function getJob(id) {
   return job;
 }
 
-/** POST /api/qa-agent/agent/jobs/:id/continue { approveDestructive? } — after a person did what the job waits for. */
+/**
+ * POST /api/qa-agent/agent/jobs/:id/continue { approveDestructive? } — after a person did what the job
+ * waits for. For a run waiting for the AI quota it means "try now" (it waits again if still refused).
+ */
 export async function continueJob(id, body = {}) {
   const job = await getJob(id);
   if (job.status !== 'waiting') throw new AppError(409, `${job.jobKey} is not waiting for you.`, undefined, { code: 'AGENT_NOT_WAITING' });
@@ -420,7 +656,14 @@ export async function continueJob(id, body = {}) {
     job.options = { ...job.options, approvedDestructive: [...new Set(ids)] };
   }
   await assertCanWork(job);
-  stage.continued = true;
+  const quota = job.waitingFor?.reason === AI_QUOTA;
+  if (quota) {
+    clearTimeout(resumeTimers.get(job.id));
+    resumeTimers.delete(job.id);
+    job.waitingFor = null;
+  } else {
+    stage.continued = true;
+  }
   stage.status = 'pending';
   await launch(job);
   return job;
@@ -447,6 +690,8 @@ export async function cancelJob(id) {
     return { ...job, cancelling: true };
   }
   // Waiting, failed or interrupted: nothing is working, so it stops now.
+  clearTimeout(resumeTimers.get(job.id));
+  resumeTimers.delete(job.id);
   for (const stage of job.stages) if (['waiting', 'failed', 'running'].includes(stage.status)) stage.status = 'cancelled';
   job.status = 'cancelled';
   job.waitingFor = null;

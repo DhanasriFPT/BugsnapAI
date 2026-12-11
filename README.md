@@ -638,7 +638,9 @@ A risk level you choose replaces the estimate; both are kept.
 against a strict pattern and resolved to a commit SHA first, so they can never become git options. File paths
 must stay inside the repository, and files git ignores (such as `backend/.env`) are refused.
 
-**Settings** (`backend/.env`): `QA_AGENT_REPO_DIR` (default: this repository) and `QA_AGENT_GIT_TIMEOUT_MS`.
+**Settings** (`backend/.env`): `QA_AGENT_REPO_DIR` (default: this repository), `QA_AGENT_GIT_TIMEOUT_MS`, and
+`QA_AGENT_AI_TIMEOUT_MS` (default 300000: how long one QA Agent AI call may take; a full test design is a long
+answer, so it gets more time than a bug analysis's `GEMINI_TIMEOUT_MS`).
 Database: migration `006_add_qa_features.sql` adds the `qa_features` table (feature IDs `FEAT-001`, …);
 no existing table changes.
 
@@ -879,18 +881,60 @@ The backend then works through the commit in the background, one commit at a tim
 2. It finds the features that share a changed file, module, API route or UI page with the commit.
 3. It runs their test cases that are **approved, automated and validated, and that change no data**, on the
    isolated QA instance.
+4. If the commit message has an `Acceptance:` section (one item per line), those items become the feature's
+   acceptance criteria, and the agent is started for it. It generates **draft** test cases and waits for
+   you. After you approve them and press *Continue* in the Live Execution Monitor, it automates, runs and
+   reports them like any agent run.
 
-Nothing unreviewed runs. New test cases still need requirements and a person's approval, and data-changing
-or destructive tests still need a person. The *AI QA Agent* overview lists each commit under *After each
-commit*, with its result. Details: `docs/QA_AGENT.md`, *Automatic runs after a commit*.
+```
+feat: export bugs as CSV
 
-Database: migration `013_add_qa_commit_triggers.sql` adds `qa_commit_triggers`; no data changes.
-Setting: `QA_COMMIT_TRIGGER_ENABLED` (default `true`).
+Adds an export button to the Bugs page.
+
+Acceptance:
+- The Bugs page has an "Export CSV" button
+- The file has one row per bug with its ID, title and status
+```
+
+**Fully automatic mode (`QA_AGENT_AUTONOMOUS=true`, the default).** For commits, nobody needs to step in:
+- **Requirements:** a commit without an `Acceptance:` section has its requirements **inferred by the AI** from the
+  commit message and the diff. The changed code is sent to Gemini, redacted and size-limited, without
+  secret-looking, lock or binary files.
+- **Approvals:** the agent approves its own test cases and the data-changing tests. These run only on the
+  isolated QA instance.
+- **Bugs:** BugSnap bugs are created for failures the AI analysis classifies as product defects. Nothing is sent
+  to Jira or FlowPilot.
+- **Labels:** everything the agent decided is labelled in the dashboard and the report: "AI-inferred, not
+  verified by a person", "Approved by agent", and bugs created by the agent.
+- **AI quota:** when Gemini refuses requests (rate limit or used-up daily quota), the run waits as long as
+  Gemini asks and resumes by itself from the same stage, also after a backend restart (*Waiting for AI
+  quota*; *Try now* on the monitor page). It gives up after `QA_AGENT_AI_QUOTA_MAX_WAIT_MS` without
+  progress (default 25 hours).
+
+Agent runs started from the dashboard still wait for a person. With `QA_AGENT_AUTONOMOUS=false`, generated
+test cases stay drafts until a person approves them, and a commit without an `Acceptance:` section gets none.
+
+The *AI QA Agent* overview lists each commit under *After each commit*, with its result and agent run.
+Details: `docs/QA_AGENT.md`, *Automatic runs after a commit* and *Fully automatic mode*.
+
+Database: migrations `013_add_qa_commit_triggers.sql` (table `qa_commit_triggers`) and
+`014_add_qa_commit_trigger_agent_jobs.sql` (two columns on it), and `015_add_qa_autonomous_mode.sql`
+(`requirements_source` on features, `approved_by` on test cases, `created_by` on QA bugs); no data changes.
+`016_fix_qa_keys_past_999.sql` fixes QA IDs past 999 (`FEAT-1000` was cut to the duplicate `FEAT-100`; the same
+for run, agent run and commit IDs, and for test case IDs in code); IDs below 1000 do not change.
+Settings: `QA_COMMIT_TRIGGER_ENABLED` (default `true`), `QA_AGENT_AUTONOMOUS` (default `true`),
+`QA_AGENT_AI_QUOTA_MAX_WAIT_MS` (default 90000000, 25 hours).
+API additions: features have `requirementsSource`, test cases `approvedBy`, QA bugs `createdBy`, and report
+features `requirementsSource` (with `testCases.approvedByAgent`). Fully automatic agent runs for a commit without
+acceptance criteria start with the stage `infer` and have `options.inferFromCommit`; a run waiting for the AI
+quota has `status: "waiting"` and `waitingFor.reason: "ai_quota"` with `resumeAt`, its stage counts
+`aiQuotaWaits`, and a commit trigger's `agentJob` then has `aiQuotaResumeAt`.
+`POST /api/qa-agent/agent/jobs/:id/continue` on such a run tries again at once.
 
 | Endpoint | What it does |
 |---|---|
 | `POST /api/qa-agent/commit-trigger` | `{ commit, branch? }` (7–40 hex characters, a commit of this repository) → **202** with the new trigger and `duplicate: false`. The same commit again → **200** with the existing trigger and `duplicate: true`. Not a commit → 400. Turned off → 409 `COMMIT_TRIGGER_DISABLED` |
-| `GET /api/qa-agent/commit-triggers` | `{ enabled, triggers }`, the last 50, newest first: status, message, the commit's feature, `matchedFeatures` (with reasons), `testCases` run, `leftOut` (with reasons), `run` |
+| `GET /api/qa-agent/commit-triggers` | `{ enabled, triggers }`, the last 50, newest first: status, message, the commit's feature, `matchedFeatures` (with reasons), `testCases` run, `leftOut` (with reasons), `run`, `agentJob` (`{ id, jobKey, status, waitingFor }` or null) and `agentNote` |
 | `GET /api/qa-agent/commit-triggers/:id` | One trigger; `run` includes its totals |
 
 ### Jira integration (Milestone 9, first edition — hidden)

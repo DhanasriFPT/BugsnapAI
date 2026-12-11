@@ -27,11 +27,23 @@
 //   duplicates    two cases with the same title, and one repeating an existing case
 // Regeneration prompts (TEST_CASES_JSON) return every case rewritten, keeping its caseKey.
 //
+// Requirement inference prompts (COMMIT_CHANGE_JSON, fully automatic commit mode) choose behaviour by a
+// tag in the COMMIT SUBJECT:
+//   (none)            two criteria: the Dashboard heading is shown (passes when automated), and a
+//                     check tagged [mock:fail-run] [mock:analysis-product-defect] (fails, and its
+//                     failure analysis says product defect, so the agent creates a bug)
+//   no-behaviour      no criteria, with a reason (nothing a user could observe)
+//   invalid-inference text that is not JSON
+//
 // GET /__requests returns the requests received (for redaction/prompt tests).
+// POST /__rate-limits [{ match, retryDelay }] queues quota refusals: the next request whose prompt
+// contains `match` gets HTTP 429 RESOURCE_EXHAUSTED with that RetryInfo delay (each entry is used once,
+// in order). Matching on text unique to one test keeps parallel tests from being refused by mistake.
 import http from 'node:http';
 
 const PORT = Number(process.env.FAKE_GEMINI_PORT) || 5199;
 const requests = []; // last 200 requests
+const rateLimits = []; // queued quota refusals: { match, retryDelay }
 const attemptsByTitle = new Map(); // for "flaky"
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -249,6 +261,14 @@ function buildPlan(testCase, snapshots) {
 
 async function handleGenerate(req, res, body) {
   const promptText = (body.contents || []).flatMap((c) => c.parts || []).map((p) => p.text || '').join('\n');
+  const limit = rateLimits.findIndex((r) => promptText.includes(r.match));
+  if (limit >= 0) {
+    const [{ match, retryDelay }] = rateLimits.splice(limit, 1);
+    requests.unshift({ receivedAt: new Date().toISOString(), path: req.url, apiKeyHeaderPresent: Boolean(req.headers['x-goog-api-key']), scenario: 'queued-rate-limit', title: match, body });
+    return sendGoogleError(res, 429, 'RESOURCE_EXHAUSTED', 'You exceeded your current quota.', [
+      { '@type': 'type.googleapis.com/google.rpc.RetryInfo', retryDelay },
+    ]);
+  }
   if (promptText.includes('<<<AUTOMATION_JSON')) {
     const context = readBlock(promptText, 'AUTOMATION_JSON');
     const title = context.testCases.map((c) => c.title).join(' | ');
@@ -260,6 +280,7 @@ async function handleGenerate(req, res, body) {
   if (promptText.includes('<<<FAILURE_JSON')) {
     // Failure analysis: deterministic, from BugSnap's own signals. Tags in the test case title:
     // [mock:invalid-analysis] broken JSON · [mock:analysis-test-issue] classify as a test issue ·
+    // [mock:analysis-product-defect] classify as a product defect ·
     // [mock:ungrounded-analysis] add a fact citing console output that was not provided.
     const context = readBlock(promptText, 'FAILURE_JSON');
     const title = context.testCase.title;
@@ -267,7 +288,11 @@ async function handleGenerate(req, res, body) {
     requests.length = Math.min(requests.length, 200);
     if (title.includes('[mock:invalid-analysis]')) return sendText(res, '{"classification": ');
     const suggested = context.signals.map((s) => s.suggests).find((s) => s !== 'unknown') || 'unknown';
-    const classification = title.includes('[mock:analysis-test-issue]') ? 'test_issue' : suggested;
+    const classification = title.includes('[mock:analysis-test-issue]')
+      ? 'test_issue'
+      : title.includes('[mock:analysis-product-defect]')
+        ? 'product_defect'
+        : suggested;
     const evidence = [
       { fact: `The test failed at ${context.result.failedStep || 'an unknown step'}.`, source: 'failed_step' },
       { fact: context.result.error.split('\n')[0] || 'No error message.', source: 'error' },
@@ -283,6 +308,29 @@ async function handleGenerate(req, res, body) {
         evidence,
         causes: [{ hypothesis: 'The expected element or text is not on the page.', basedOn: 'The error message.' }],
         recommendation: classification === 'test_issue' ? 'Fix the failing step of the automation.' : 'Report the defect to the developers.',
+      })
+    );
+  }
+  if (promptText.includes('<<<COMMIT_CHANGE_JSON')) {
+    const context = readBlock(promptText, 'COMMIT_CHANGE_JSON');
+    const subject = context.commit.subject || '';
+    const scenario = /\[mock:([a-z-]+)\]/.exec(subject)?.[1] || 'success';
+    requests.unshift({ receivedAt: new Date().toISOString(), path: req.url, apiKeyHeaderPresent: Boolean(req.headers['x-goog-api-key']), scenario: `inference-${scenario}`, title: subject, body });
+    requests.length = Math.min(requests.length, 200);
+    if (scenario === 'invalid-inference') return sendText(res, '{"summary": ');
+    const none = scenario === 'no-behaviour';
+    return sendText(
+      res,
+      JSON.stringify({
+        summary: `Mock inference: ${context.changedFiles.length} changed file(s), ${context.diff.length} diff(s) read.`,
+        requirements: none ? '' : 'The dashboard keeps showing its main heading after this change.',
+        acceptanceCriteria: none
+          ? []
+          : ['The dashboard shows the Dashboard heading', 'The dashboard shows a heading that does not exist [mock:fail-run] [mock:analysis-product-defect]'],
+        testingScope: none ? '' : 'The dashboard home page.',
+        openQuestions: none ? [] : ['Which other pages does the change affect?'],
+        noBehaviourReason: none ? 'Only internal refactoring: nothing a user or API client could observe.' : '',
+        confidence: 'medium',
       })
     );
   }
@@ -353,6 +401,11 @@ const server = http.createServer((req, res) => {
     try {
       if (req.method === 'GET' && req.url === '/') return send(res, 200, { fakeGemini: true });
       if (req.method === 'GET' && req.url === '/__requests') return send(res, 200, requests);
+      if (req.method === 'POST' && req.url === '/__rate-limits') {
+        const entries = JSON.parse(raw || '[]');
+        for (const { match, retryDelay = '30s' } of entries) if (typeof match === 'string' && match) rateLimits.push({ match, retryDelay });
+        return send(res, 200, { queued: rateLimits.length });
+      }
       if (req.method === 'POST' && /^\/v1beta\/models\/[^/]+:generateContent$/.test(req.url)) {
         return await handleGenerate(req, res, JSON.parse(raw || '{}'));
       }

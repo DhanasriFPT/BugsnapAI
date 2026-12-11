@@ -40,8 +40,11 @@ export const LIMITS = Object.freeze({
   refs: 15,
 });
 
-const text = (description, maxLength) => ({ type: Type.STRING, description, maxLength: String(maxLength) });
-const list = (items, maxItems, description) => ({ type: Type.ARRAY, items, maxItems: String(maxItems), description });
+// Size limits are stated in the description, not as maxLength/maxItems: Gemini compiles those into
+// its decoder, and this many nested limits is rejected with 400 "too many states for serving".
+// validateGeneration()/validateRegeneration() still enforce every limit.
+const text = (description, maxLength) => ({ type: Type.STRING, description: `${description} At most ${maxLength} characters.` });
+const list = (items, maxItems, description) => ({ type: Type.ARRAY, items, description: `${description} At most ${maxItems} items.` });
 const choice = (values, description) => ({ type: Type.STRING, enum: values, format: 'enum', description });
 const object = (properties, description) => ({
   type: Type.OBJECT,
