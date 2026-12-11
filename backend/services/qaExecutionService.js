@@ -251,6 +251,11 @@ export async function cancelRun(id) {
   return getRun(id);
 }
 
+/** Marks runs a stopped backend left "running" as ended (e.g. before waiting on a run after a restart). */
+export async function settleStaleRuns() {
+  await qaAutomationRepository.failStaleRuns([...active.keys()]);
+}
+
 /** GET /api/qa-agent/runs */
 export async function listRuns() {
   await qaAutomationRepository.failStaleRuns([...active.keys()]);

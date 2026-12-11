@@ -3,7 +3,7 @@
 // shows each test live while Playwright runs, and can be cancelled, retried or resumed.
 import { useEffect, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
-import { agentJobStatusLabel, agentJobStatusTone, isWaitingForAiQuota } from '../../components/qa/qaLabels.js';
+import { agentJobStatusLabel, agentJobStatusTone, continuesByItself } from '../../components/qa/qaLabels.js';
 import {
   cancelQaAgentJob,
   continueQaAgentJob,
@@ -126,6 +126,19 @@ function WaitingPanel({ job, onChanged }) {
     );
   }
 
+  if (waiting.reason === 'queued') {
+    const stageLabel = job.stages.find((s) => s.key === waiting.stage)?.label || waiting.stage;
+    return (
+      <div className="notice-block notice-block-warn qa-confirm" data-testid="agent-waiting-queued">
+        <p className="notice-block-title">Queued</p>
+        <p>
+          Another agent run is working, and one agent run works at a time. This run starts “{stageLabel}” by itself when it is its turn (oldest first), and continues
+          without a person.
+        </p>
+      </div>
+    );
+  }
+
   return (
     <div className="notice-block notice-block-warn qa-confirm" data-testid="agent-waiting">
       {waiting.stage === 'approve' ? (
@@ -179,8 +192,8 @@ function JobView({ jobId, onStatusChange }) {
   const job = load.data;
   const [run, setRun] = useState(null);
   const [action, setAction] = useState({ busy: false, error: '' });
-  // Also refreshed while it waits for the AI quota, so the page shows it resuming by itself.
-  const working = job && (job.status === 'running' || isWaitingForAiQuota(job));
+  // Also refreshed while it waits for the AI quota or its turn, so the page shows it continuing by itself.
+  const working = job && (job.status === 'running' || continuesByItself(job));
   const executing = job && job.currentStage === 'execute' && working && job.runId;
   const status = job?.status;
 

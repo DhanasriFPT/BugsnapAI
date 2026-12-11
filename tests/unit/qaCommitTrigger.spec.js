@@ -1,6 +1,11 @@
 // AI QA Agent commit trigger, without git or a database: which features a commit is related to,
 // which of their test cases may run unattended, and how the post-commit hook block is installed
 // next to other tools' hook commands. The full path (backend, QA instance, real run) is QA-A14.
+import { execFileSync } from 'node:child_process';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { test, expect } from '@playwright/test';
 import { findRelatedFeatures, selectRunnableCases } from '../../backend/qa-agent/commitTrigger/relatedCases.js';
 import { BEGIN, END, addBlock, hookBlock, removeBlock } from '../../scripts/install-qa-commit-hook.js';
@@ -277,5 +282,31 @@ test.describe('Fully automatic mode: inferred requirements, patches and report l
     expect(isAiRateLimit({ code: 'AI_RATE_LIMITED' })).toBe(true);
     expect(isAiRateLimit({ code: 'AI_TIMEOUT' })).toBe(false);
     expect([formatWait(12_000), formatWait(4 * 60_000), formatWait(29_965_000), formatWait(2 * hour)]).toEqual(['12 s', '4 min', '8 h 19 min', '2 h']);
+  });
+
+  test('CT-17: the hook queues a commit the backend cannot take, and never fails the commit', () => {
+    const script = fileURLToPath(new URL('../../scripts/qa-commit-trigger.js', import.meta.url));
+    const repo = fs.mkdtempSync(path.join(os.tmpdir(), 'bugsnap-hook-'));
+    const git = (...args) => execFileSync('git', args, { cwd: repo, encoding: 'utf8', windowsHide: true }).trim();
+    try {
+      git('init', '-q');
+      git('-c', 'user.name=Test', '-c', 'user.email=test@example.invalid', 'commit', '-q', '--allow-empty', '-m', 'first');
+      const sha = git('rev-parse', 'HEAD');
+      // Port 9 (discard): nothing listens, as when the backend is down.
+      const run = () =>
+        execFileSync(process.execPath, [script], { cwd: repo, encoding: 'utf8', env: { ...process.env, BUGSNAP_QA_URL: 'http://127.0.0.1:9' } });
+      expect(run()).toContain(`${sha.slice(0, 7)} is queued and tested automatically when the backend starts`);
+      run(); // a second attempt adds a second line; the backend skips commits it already has
+      const lines = fs.readFileSync(path.join(repo, '.git', 'bugsnap-qa-pending.jsonl'), 'utf8').trim().split('\n').map((line) => JSON.parse(line));
+      expect(lines).toHaveLength(2);
+      expect(lines[0]).toMatchObject({ commit: sha, branch: expect.any(String), at: expect.any(String) });
+      // Skipping on purpose queues nothing.
+      fs.rmSync(path.join(repo, '.git', 'bugsnap-qa-pending.jsonl'));
+      const skipped = execFileSync(process.execPath, [script], { cwd: repo, encoding: 'utf8', env: { ...process.env, BUGSNAP_SKIP_QA: '1' } });
+      expect(skipped).toContain('Skipped');
+      expect(fs.existsSync(path.join(repo, '.git', 'bugsnap-qa-pending.jsonl'))).toBe(false);
+    } finally {
+      fs.rmSync(repo, { recursive: true, force: true });
+    }
   });
 });

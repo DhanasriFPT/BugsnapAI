@@ -177,5 +177,11 @@ export const AGENT_JOB_STATUS_TONE = { running: 'pill-warn', waiting: 'pill-conf
 // A fully automatic run waiting for the AI rate limit / quota waits for the provider, not for a person.
 // (An agent run has waitingFor.reason; the agent run summary on a commit trigger has aiQuotaResumeAt.)
 export const isWaitingForAiQuota = (job) => job?.status === 'waiting' && (job.waitingFor?.reason === 'ai_quota' || Boolean(job.aiQuotaResumeAt));
-export const agentJobStatusLabel = (job) => (isWaitingForAiQuota(job) ? 'Waiting for AI quota' : AGENT_JOB_STATUS_LABELS[job.status] ?? job.status);
-export const agentJobStatusTone = (job) => (isWaitingForAiQuota(job) ? 'pill-warn' : AGENT_JOB_STATUS_TONE[job.status] ?? '');
+// A fully automatic run queued behind another agent run: it starts by itself (oldest first).
+// (An agent run has waitingFor.reason; the agent run summary on a commit trigger has waitingReason.)
+export const isQueued = (job) => job?.status === 'waiting' && (job.waitingFor?.reason === 'queued' || job.waitingReason === 'queued');
+/** Waits for something other than a person, and continues by itself. */
+export const continuesByItself = (job) => isWaitingForAiQuota(job) || isQueued(job);
+export const agentJobStatusLabel = (job) =>
+  isWaitingForAiQuota(job) ? 'Waiting for AI quota' : isQueued(job) ? 'Queued' : AGENT_JOB_STATUS_LABELS[job.status] ?? job.status;
+export const agentJobStatusTone = (job) => (continuesByItself(job) ? 'pill-warn' : AGENT_JOB_STATUS_TONE[job.status] ?? '');

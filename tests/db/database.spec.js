@@ -44,7 +44,7 @@ test.describe('Database', () => {
       "SELECT table_name FROM information_schema.tables WHERE table_schema = 'public' ORDER BY table_name"
     );
     expect(tables.map((r) => r.table_name)).toEqual([
-      'capture_recordings', 'captures', 'flowpilot_submissions', 'jira_connections', 'jira_oauth_states', 'jira_submissions', 'qa_agent_jobs', 'qa_automation_scripts', 'qa_ci_pipelines', 'qa_commit_triggers', 'qa_defects', 'qa_execution_results', 'qa_execution_runs', 'qa_failure_analyses', 'qa_features', 'qa_generation_runs', 'qa_test_cases', 'reports', 'schema_migrations',
+      'capture_recordings', 'capture_reproduction_attempts', 'captures', 'flowpilot_submissions', 'jira_connections', 'jira_oauth_states', 'jira_submissions', 'qa_agent_jobs', 'qa_automation_scripts', 'qa_ci_pipelines', 'qa_commit_triggers', 'qa_defects', 'qa_execution_results', 'qa_execution_runs', 'qa_failure_analyses', 'qa_features', 'qa_generation_runs', 'qa_test_cases', 'reports', 'schema_migrations',
     ]);
   });
 
@@ -238,22 +238,54 @@ test.describe('Database', () => {
     }
   });
 
-  test('DB-18: fully automatic agent runs waiting for the AI quota are found again after a restart', async () => {
+  test('DB-18: fully automatic agent runs that continue by themselves are found again after a restart', async () => {
     const repo = backend.qaAgentJobRepository;
     const stages = [{ key: 'infer', label: 'Infer', status: 'waiting', attempts: 1, aiQuotaWaits: 1 }];
     const job = await repo.create({ featureId: null, stages, options: { autonomous: true } });
     const other = await repo.create({ featureId: null, stages, options: {} });
+    // Created queued: never 'running', so it cannot count as the working agent run.
+    const now = new Date().toISOString();
+    const queued = await repo.create({
+      featureId: null,
+      stages,
+      options: { autonomous: true },
+      status: 'waiting',
+      waitingFor: { stage: 'infer', reason: 'queued', resumeAt: now, since: now },
+    });
     try {
+      expect(queued.status).toBe('waiting');
       const resumeAt = new Date(Date.now() + 60_000).toISOString();
       await repo.save({ ...job, status: 'waiting', waitingFor: { stage: 'infer', reason: 'ai_quota', resumeAt, since: resumeAt } });
       // A run waiting for a person is not one of them.
       await repo.save({ ...other, status: 'waiting', waitingFor: { stage: 'approve', drafts: [] } });
-      const found = await repo.waitingForAi();
-      expect(found.map((j) => j.id)).toContain(job.id);
-      expect(found.map((j) => j.id)).not.toContain(other.id);
+      const found = await repo.waitingToResume();
+      const ids = found.map((j) => j.id);
+      expect(ids).toContain(job.id);
+      expect(ids).toContain(queued.id);
+      expect(ids).not.toContain(other.id);
+      expect(ids.indexOf(job.id)).toBeLessThan(ids.indexOf(queued.id)); // oldest first
       expect(found.find((j) => j.id === job.id).waitingFor).toMatchObject({ reason: 'ai_quota', resumeAt });
     } finally {
-      await backend.query('DELETE FROM qa_agent_jobs WHERE id = ANY($1::uuid[])', [[job.id, other.id]]);
+      await backend.query('DELETE FROM qa_agent_jobs WHERE id = ANY($1::uuid[])', [[job.id, other.id, queued.id]]);
+    }
+  });
+
+  test('DB-19: fully automatic runs interrupted by a backend stop are found, recent ones only', async () => {
+    const repo = backend.qaAgentJobRepository;
+    const stages = [{ key: 'infer', label: 'Infer', status: 'failed', attempts: 1 }];
+    const recent = await repo.create({ featureId: null, stages, options: { autonomous: true } });
+    const old = await repo.create({ featureId: null, stages, options: { autonomous: true } });
+    const manual = await repo.create({ featureId: null, stages, options: {} });
+    const ids = [recent.id, old.id, manual.id];
+    try {
+      await backend.query("UPDATE qa_agent_jobs SET status = 'interrupted' WHERE id = ANY($1::uuid[])", [ids]);
+      await backend.query("UPDATE qa_agent_jobs SET updated_at = now() - interval '2 days' WHERE id = $1", [old.id]);
+      const found = (await repo.interruptedAutonomous(25 * 3600_000)).map((j) => j.id);
+      expect(found).toContain(recent.id);
+      expect(found).not.toContain(old.id); // interrupted too long ago: left as it is
+      expect(found).not.toContain(manual.id); // a person continues runs that are not fully automatic
+    } finally {
+      await backend.query('DELETE FROM qa_agent_jobs WHERE id = ANY($1::uuid[])', [ids]);
     }
   });
 });

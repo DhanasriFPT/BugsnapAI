@@ -1,6 +1,9 @@
 // AI QA Agent, phase 3: automation and REAL test runs against the isolated QA instance that the
 // 5100 test backend starts itself (ports 5140/5141, database bugsnap_ai_qa_run_test). The AI is the
 // fake Gemini; Playwright, Chromium, the QA backend and its database are real.
+import { execFileSync } from 'node:child_process';
+import fs from 'node:fs';
+import path from 'node:path';
 import { test, expect } from '@playwright/test';
 import { FAKE_GEMINI_URL } from '../../playwright.config.js';
 
@@ -669,6 +672,97 @@ test.describe('QA Agent automation and runs API', () => {
     expect(finished.stages[0]).toMatchObject({ key: 'infer', status: 'done', attempts: 3, aiQuotaWaits: 2 });
     expect(finished.options.aiQuotaSince).toBeUndefined(); // progress resets the wait limit
     expect((await request.get('/api/qa-agent/commit-triggers/00000000-0000-4000-8000-000000000000')).status()).toBe(404);
+  });
+
+  test('QA-A16: nothing waits for a person: a busy agent queues the next commit, and commits made while the backend was down are received', async ({ request }) => {
+    test.setTimeout(480_000);
+    const triggerIds = [];
+    const trigger = async (commit) => {
+      const response = await request.post('/api/qa-agent/commit-trigger', { data: { commit, branch: 'main' } });
+      expect(response.status(), await response.text()).toBe(202);
+      const body = await response.json();
+      triggerIds.push(body.id);
+      return body;
+    };
+    const agentJobOf = async (id) => {
+      let job = null;
+      await expect
+        .poll(async () => (job = (await (await request.get(`/api/qa-agent/commit-triggers/${id}`)).json()).agentJob), { timeout: 60_000 })
+        .not.toBeNull();
+      return job;
+    };
+    const job = async (id) => (await request.get(`/api/qa-agent/agent/jobs/${id}`)).json();
+
+    const pendingFile = path.resolve(execFileSync('git', ['rev-parse', '--git-path', 'bugsnap-qa-pending.jsonl'], { encoding: 'utf8' }).trim());
+    const queuedSha = execFileSync('git', ['rev-parse', '3c58295'], { encoding: 'utf8' }).trim();
+    const ids = [];
+    let stillQueued = null;
+    try {
+      // The first commit's agent run works...
+      const first = await trigger('9882ff5');
+      const firstJob = await agentJobOf(first.id);
+      ids.push(firstJob.id);
+      expect(firstJob.status).toBe('running');
+
+      // A commit the hook could not send (backend down) waits in the queue file inside .git.
+      fs.appendFileSync(pendingFile, `${JSON.stringify({ commit: queuedSha, branch: 'main', at: new Date().toISOString() })}\n`);
+
+      // ...so the next one is queued instead of failing or waiting for a person, and starts by itself later.
+      const second = await trigger('f2a94e2');
+      const secondJob = await agentJobOf(second.id);
+      ids.push(secondJob.id);
+      const queued = await job(secondJob.id);
+      expect(queued).toMatchObject({ status: 'waiting', waitingFor: { stage: 'infer', reason: 'queued' } });
+      expect(queued.stages[0]).toMatchObject({ key: 'infer', status: 'waiting', attempts: 0 });
+      expect(queued.stages[0].message).toContain('starts by itself when it is its turn');
+      const secondTrigger = await (await request.get(`/api/qa-agent/commit-triggers/${second.id}`)).json();
+      expect(secondTrigger.agentJob.waitingReason).toBe('queued');
+      expect(secondTrigger.agentNote).toContain('is queued behind another agent run');
+
+      // Receiving a commit also received the one the hook had queued; the file is gone.
+      let fromQueue;
+      await expect
+        .poll(async () => (fromQueue = (await (await request.get('/api/qa-agent/commit-triggers')).json()).triggers.find((t) => t.commit === queuedSha)) ?? null, {
+          timeout: 30_000,
+        })
+        .not.toBeNull();
+      expect(fs.existsSync(pendingFile)).toBe(false);
+      triggerIds.push(fromQueue.id);
+      const thirdJob = await agentJobOf(fromQueue.id);
+      ids.push(thirdJob.id);
+      expect((await job(thirdJob.id)).waitingFor).toMatchObject({ reason: 'queued' });
+
+      // When the working run ends, the oldest queued run starts by itself; the newer one keeps waiting.
+      const [older, newer] = [await job(secondJob.id), await job(thirdJob.id)].sort((a, b) => Date.parse(a.createdAt) - Date.parse(b.createdAt));
+      expect((await request.post(`/api/qa-agent/agent/jobs/${firstJob.id}/cancel`)).status()).toBe(200);
+      await expect.poll(async () => (await job(older.id)).status, { timeout: 60_000, intervals: [1000] }).toMatch(/^(running|completed|failed)$/);
+      expect((await job(older.id)).stages[0].attempts).toBeGreaterThanOrEqual(1);
+      const later = await job(newer.id);
+      expect(later.status === 'waiting' ? later.waitingFor.reason : later.status).toBe('queued');
+      stillQueued = newer.id;
+    } finally {
+      fs.rmSync(pendingFile, { force: true });
+      // Stop what is left, so the QA instance is free for the next tests: the agent runs, and the
+      // related tests the commits may have started.
+      for (const id of ids) await request.post(`/api/qa-agent/agent/jobs/${id}/cancel`).catch(() => {});
+      await expect
+        .poll(async () => (await (await request.get('/api/qa-agent/agent/jobs')).json()).jobs.filter((j) => ids.includes(j.id) && ['running'].includes(j.status)).length, {
+          timeout: 120_000,
+          intervals: [1000],
+        })
+        .toBe(0);
+      for (const id of triggerIds) {
+        await expect
+          .poll(async () => (await (await request.get(`/api/qa-agent/commit-triggers/${id}`)).json()).status, { timeout: 240_000, intervals: [2000] })
+          .toMatch(/^(completed|no_related_tests|skipped|failed)$/);
+      }
+      // A queued run cancelled before it started says so (not "starts by itself").
+      if (stillQueued) {
+        const cancelled = await job(stillQueued);
+        expect(cancelled.status).toBe('cancelled');
+        expect(cancelled.stages[0]).toMatchObject({ status: 'cancelled', message: 'Cancelled by a person.' });
+      }
+    }
   });
 
   test('QA-A06: the QA instance reports its state and can be stopped; the overview counts runs', async ({ request }) => {

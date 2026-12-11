@@ -17,6 +17,9 @@
 // When the AI provider refuses a request (rate limit or used-up daily quota), they do not fail: they
 // wait for the time the provider asks for (status "waiting", reason "ai_quota", stored in the database)
 // and resume from the same stage by themselves, also after a backend restart.
+// They never need a person to start or continue them either: while another agent run works they are
+// queued (status "waiting", reason "queued") and start by themselves in order, oldest first; a run the
+// backend stopped mid-stage resumes from that stage when the backend starts again.
 import config from '../config/env.js';
 import { withTransaction } from '../db/pool.js';
 import { qaAgentJobRepository, qaAutomationRepository, qaFeatureRepository, qaTestCaseRepository } from '../repositories/index.js';
@@ -38,8 +41,12 @@ const ACTIVE_RUN = ['queued', 'starting', 'running'];
 const FAILED = ['failed', 'timed_out', 'error'];
 const MAX_ANALYSES = 10;
 const POLL_MS = 1000;
-// Fully automatic jobs wait while another run uses the QA instance, instead of failing.
-export const busyWait = { retryMs: 5000, giveUpMs: 30 * 60_000 };
+// Fully automatic jobs wait while another run uses the QA instance or the agent, instead of failing.
+// They wait as long as it takes: each run they wait for has its own time limit.
+export const busyWait = { retryMs: 5000 };
+// waitingFor.reason of a fully automatic job queued behind another agent run.
+export const QUEUED = 'queued';
+const AUTO_RESUME = new Set([AI_QUOTA, QUEUED]);
 
 // Only in fully automatic runs for a commit without written acceptance criteria.
 export const INFER_STAGE = ['infer', 'Infer requirements from the commit (AI)'];
@@ -353,14 +360,13 @@ const stageImpl = {
   },
 };
 
-/** Fully automatic jobs: start the run, waiting while another run uses the QA instance. */
+/** Fully automatic jobs: start the run, waiting (without a limit) while another run uses the QA instance. */
 async function startWhenFree(job, stage, state, request) {
-  const giveUpAt = Date.now() + busyWait.giveUpMs;
   for (;;) {
     try {
       return await startRun(request);
     } catch (error) {
-      if (error.code !== 'RUN_IN_PROGRESS' || Date.now() >= giveUpAt) throw error;
+      if (error.code !== 'RUN_IN_PROGRESS') throw error;
       if (state.cancelled) throw new CancelledError('Cancelled by a person.');
       if (!stage.message) {
         stage.message = 'Another test run is using the QA instance: waiting for it to finish.';
@@ -530,7 +536,11 @@ function scheduleAiResume(jobId, resumeAt) {
   const delay = Math.min(Math.max(Date.parse(resumeAt) - Date.now(), 0), MAX_TIMER_MS);
   const timer = setTimeout(() => {
     resumeTimers.delete(jobId);
-    resumeAfterAiQuota(jobId).catch((error) => console.error(`[BugSnap AI] QA Agent: could not resume agent run ${jobId}: ${error.message}`));
+    resumeAfterAiQuota(jobId).catch((error) => {
+      // e.g. the database was briefly unavailable: try again, so the run is never left waiting for a person.
+      console.error(`[BugSnap AI] QA Agent: could not resume agent run ${jobId}, trying again in a minute: ${error.message}`);
+      scheduleAiResume(jobId, soon(60_000));
+    });
   }, delay);
   timer.unref?.();
   resumeTimers.set(jobId, timer);
@@ -538,34 +548,81 @@ function scheduleAiResume(jobId, resumeAt) {
 
 const soon = (ms) => new Date(Date.now() + ms).toISOString();
 
+/** A fully automatic job that is waiting and resumes by itself (AI quota or queued behind another run). */
+const resumesByItself = (job) => job?.status === 'waiting' && AUTO_RESUME.has(job.waitingFor?.reason);
+
+/** Timer callback: starts a job that waited for the AI quota or for its turn, if it is still its turn. */
 async function resumeAfterAiQuota(jobId) {
   const job = await qaAgentJobRepository.find(jobId);
   // Cancelled, continued by a person, or deleted meanwhile: nothing to do.
-  if (!job || job.status !== 'waiting' || job.waitingFor?.reason !== AI_QUOTA) return;
+  if (!resumesByItself(job)) return;
   // It waited again since this timer was set (e.g. after "Try now"): wait for the newer time.
   if (Date.parse(job.waitingFor.resumeAt) > Date.now() + 1000) return scheduleAiResume(jobId, job.waitingFor.resumeAt);
   if (active.has(job.id)) return scheduleAiResume(jobId, soon(1000));
+  // Oldest first: an older job that may start now goes before this one.
+  const due = (await qaAgentJobRepository.waitingToResume()).find((other) => (Date.parse(other.waitingFor.resumeAt) || 0) <= Date.now() + 1000);
+  if (due && due.id !== job.id) return scheduleAiResume(jobId, soon(busyWait.retryMs));
   try {
     await assertCanWork(job);
   } catch (error) {
     if (error.code === 'AGENT_BUSY') return scheduleAiResume(jobId, soon(busyWait.retryMs)); // one agent run works at a time
-    console.error(`[BugSnap AI] QA Agent ${job.jobKey} could not resume after waiting for the AI quota: ${error.message}`);
-    return;
+    // Never left behind (it would also hold up the runs queued after it): try again in a minute.
+    console.error(`[BugSnap AI] QA Agent ${job.jobKey} could not resume by itself, trying again in a minute: ${error.message}`);
+    return scheduleAiResume(jobId, soon(60_000));
   }
   const stage = job.stages.find((s) => s.status === 'waiting');
   if (stage) stage.status = 'pending';
+  const reason = job.waitingFor.reason;
   job.waitingFor = null;
-  console.log(`[BugSnap AI] QA Agent ${job.jobKey}: resuming "${stage?.key}" after waiting for the AI quota.`);
+  console.log(
+    reason === QUEUED
+      ? `[BugSnap AI] QA Agent ${job.jobKey}: its turn has come, starting "${stage?.key}".`
+      : `[BugSnap AI] QA Agent ${job.jobKey}: resuming "${stage?.key}" after waiting for the AI quota.`
+  );
   await launch(job);
 }
 
-/** At backend start: re-arms the timers of fully automatic runs that were waiting for the AI quota. */
-export async function resumeAgentRunsWaitingForAi() {
+/** Saves a fully automatic job as queued behind the agent run that is working, and arms its timer. */
+async function queueJob(job, busyMessage) {
+  const stage = job.stages.find((s) => !['done', 'skipped'].includes(s.status)) || job.stages[0];
+  Object.assign(stage, { status: 'waiting', finishedAt: null, message: queuedMessage(busyMessage) });
+  job.status = 'waiting';
+  job.currentStage = stage.key;
+  job.waitingFor = { stage: stage.key, reason: QUEUED, resumeAt: new Date().toISOString(), since: new Date().toISOString() };
+  await qaAgentJobRepository.save(job);
+  scheduleAiResume(job.id, job.waitingFor.resumeAt);
+}
+
+// "AGENT-016 is working. Wait for it to finish, …": the advice to a person is left out here.
+const busyReason = (busyMessage) => (busyMessage || '').replace(/ Wait for it.*$/, '');
+const queuedMessage = (busyMessage) =>
+  `Queued: ${busyMessage ? `${busyReason(busyMessage)} ` : ''}This run starts by itself when it is its turn (one agent run works at a time, oldest first).`;
+
+/**
+ * At backend start, so fully automatic runs never need a person:
+ *   - re-arms the timers of runs waiting for the AI quota or queued behind another run;
+ *   - queues runs the backend stopped mid-stage (in the last QA_AGENT_AI_QUOTA_MAX_WAIT_MS); they
+ *     continue from the interrupted stage.
+ */
+export async function resumeAutomaticAgentRuns() {
   if (config.qaAgent.executionDisabled) return 0;
-  const jobs = await qaAgentJobRepository.waitingForAi();
+  await qaAgentJobRepository.interruptStale([...active.keys()]);
+  const interrupted = await qaAgentJobRepository.interruptedAutonomous(config.qaAgent.aiQuotaMaxWaitMs);
+  for (const job of interrupted) {
+    for (const stage of job.stages) if (stage.status === 'failed') stage.status = 'pending';
+    job.errorMessage = '';
+    await queueJob(job, 'The backend restarted during this run; it continues from the interrupted stage.');
+  }
+  const jobs = (await qaAgentJobRepository.waitingToResume()).filter((job) => !interrupted.some((i) => i.id === job.id));
   for (const job of jobs) scheduleAiResume(job.id, job.waitingFor.resumeAt || soon(0));
-  if (jobs.length) console.log(`[BugSnap AI] QA Agent: ${jobs.length} agent run(s) waiting for the AI quota will resume by themselves.`);
-  return jobs.length;
+  const count = jobs.length + interrupted.length;
+  if (count) {
+    console.log(
+      `[BugSnap AI] QA Agent: ${count} fully automatic agent run(s) continue by themselves` +
+        `${interrupted.length ? ` (${interrupted.length} interrupted by the restart)` : ''}.`
+    );
+  }
+  return count;
 }
 
 async function assertCanWork(job) {
@@ -601,13 +658,32 @@ function validateStart(body) {
  */
 export async function startAutonomousJob(featureId, executedBy = 'Commit hook', { inferFromCommit = null } = {}) {
   if (!(await qaFeatureRepository.findById(featureId))) throw new NotFoundError(`Feature ${featureId} was not found.`);
-  await assertCanWork(null);
   const open = await qaAgentJobRepository.openForFeature(featureId);
   if (open) throw new AppError(409, `${open.jobKey} is already open for this feature.`, undefined, { code: 'AGENT_JOB_OPEN' });
   const options = { executedBy, generate: 'if-none', analyseFailures: true, approvedDestructive: [], autonomous: true };
   // { commit, shortSha, subject }: the requirements are inferred from this commit first.
   if (inferFromCommit) options.inferFromCommit = inferFromCommit;
-  const job = await qaAgentJobRepository.create({ featureId, stages: newStages(options), options });
+  let busy = null;
+  try {
+    await assertCanWork(null);
+    // Older queued runs go first.
+    if ((await qaAgentJobRepository.waitingToResume()).some((job) => job.waitingFor.reason === QUEUED)) busy = 'Older agent runs are queued.';
+  } catch (error) {
+    if (error.code !== 'AGENT_BUSY') throw error;
+    busy = error.message;
+  }
+  const stages = newStages(options);
+  if (busy) {
+    // Created already waiting, so it never counts as the working run; started by its timer.
+    const now = new Date().toISOString();
+    Object.assign(stages[0], { status: 'waiting', message: queuedMessage(busy) });
+    const waitingFor = { stage: stages[0].key, reason: QUEUED, resumeAt: now, since: now };
+    const job = await qaAgentJobRepository.create({ featureId, stages, options, status: 'waiting', waitingFor });
+    console.log(`[BugSnap AI] QA Agent ${job.jobKey}: queued, starts by itself when it is its turn. ${busyReason(busy)}`);
+    scheduleAiResume(job.id, now);
+    return job;
+  }
+  const job = await qaAgentJobRepository.create({ featureId, stages, options });
   await launch(job);
   return job;
 }
@@ -692,7 +768,9 @@ export async function cancelJob(id) {
   // Waiting, failed or interrupted: nothing is working, so it stops now.
   clearTimeout(resumeTimers.get(job.id));
   resumeTimers.delete(job.id);
-  for (const stage of job.stages) if (['waiting', 'failed', 'running'].includes(stage.status)) stage.status = 'cancelled';
+  for (const stage of job.stages) {
+    if (['waiting', 'failed', 'running'].includes(stage.status)) Object.assign(stage, { status: 'cancelled', message: 'Cancelled by a person.' });
+  }
   job.status = 'cancelled';
   job.waitingFor = null;
   job.errorMessage = 'Cancelled by a person.';

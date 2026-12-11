@@ -914,6 +914,9 @@ Acceptance:
   Gemini asks and resumes by itself from the same stage, also after a backend restart (*Waiting for AI
   quota*; *Try now* on the monitor page). It gives up after `QA_AGENT_AI_QUOTA_MAX_WAIT_MS` without
   progress (default 25 hours).
+- **No manual steps:** a commit made while another agent run works is *Queued* and starts by itself (oldest
+  first). A commit made while the backend is down is queued by the hook in `.git/bugsnap-qa-pending.jsonl` and
+  received when the backend starts. Work a backend restart interrupted continues by itself.
 
 Agent runs started from the dashboard still wait for a person. With `QA_AGENT_AUTONOMOUS=false`, generated
 test cases stay drafts until a person approves them, and a commit without an `Acceptance:` section gets none.
@@ -932,7 +935,9 @@ API additions: features have `requirementsSource`, test cases `approvedBy`, QA b
 features `requirementsSource` (with `testCases.approvedByAgent`). Fully automatic agent runs for a commit without
 acceptance criteria start with the stage `infer` and have `options.inferFromCommit`; a run waiting for the AI
 quota has `status: "waiting"` and `waitingFor.reason: "ai_quota"` with `resumeAt`, its stage counts
-`aiQuotaWaits`, and a commit trigger's `agentJob` then has `aiQuotaResumeAt`.
+`aiQuotaWaits`, and a commit trigger's `agentJob` then has `aiQuotaResumeAt`. A run queued behind another
+agent run has `status: "waiting"` and `waitingFor.reason: "queued"`; a commit trigger's `agentJob` has
+`waitingReason` (`"ai_quota"`, `"queued"`, or null for a person's step).
 `POST /api/qa-agent/agent/jobs/:id/continue` on such a run tries again at once.
 
 | Endpoint | What it does |
@@ -957,6 +962,10 @@ Each job:
 
 Results:
 - The `qa-agent-results` artifact: HTML, PDF, Excel and JSON reports, JUnit XML, screenshots and traces.
+- The `QA-Agent-Report.pdf` artifact: the PDF report as a plain PDF file, **not a zip**, linked from the job summary.
+- A detailed job summary on the run page: every test result, the failure analysis, the bugs, the quality gate rules and the readiness.
+- The **Test suite** job runs every Playwright test of the project, Instant Replay included. Its results are on the run page
+  (pass/fail for every test, with errors) and in `Test-Report.pdf` (not zipped).
 - The job summary and one pull request comment.
 - *AI QA Agent → CI/CD Automation* in the dashboard, which imports finished pipelines with *Sync from GitHub*.
 

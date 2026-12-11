@@ -31,10 +31,11 @@ const SELECT = `SELECT j.*, f.feature_key, f.name AS feature_name, r.run_key
   LEFT JOIN qa_features f ON f.id = j.feature_id
   LEFT JOIN qa_execution_runs r ON r.id = j.run_id`;
 
-async function create({ featureId, stages, options }) {
+/** status 'waiting' with waitingFor: created queued, so it never counts as the working job. */
+async function create({ featureId, stages, options, status = 'running', waitingFor = null }) {
   const { rows } = await query(
-    `INSERT INTO qa_agent_jobs (feature_id, stages, options, current_stage) VALUES ($1, $2, $3, $4) RETURNING id`,
-    [featureId, JSON.stringify(stages), JSON.stringify(options), stages[0].key]
+    `INSERT INTO qa_agent_jobs (feature_id, stages, options, current_stage, status, waiting_for) VALUES ($1, $2, $3, $4, $5, $6) RETURNING id`,
+    [featureId, JSON.stringify(stages), JSON.stringify(options), stages[0].key, status, waitingFor ? JSON.stringify(waitingFor) : null]
   );
   return find(rows[0].id);
 }
@@ -102,10 +103,35 @@ async function interruptStale(exceptIds = []) {
   return rows.length;
 }
 
-/** Fully automatic jobs waiting for the AI quota (they resume by themselves, also after a restart). */
-async function waitingForAi() {
-  const { rows } = await query(`${SELECT} WHERE j.status = 'waiting' AND j.waiting_for->>'reason' = 'ai_quota' ORDER BY j.created_at`);
+/**
+ * Fully automatic jobs that resume by themselves, also after a restart, oldest first: waiting for the
+ * AI quota ('ai_quota') or for another agent run to finish ('queued').
+ */
+async function waitingToResume() {
+  const { rows } = await query(
+    `${SELECT} WHERE j.status = 'waiting' AND j.waiting_for->>'reason' IN ('ai_quota', 'queued') ORDER BY j.created_at`
+  );
   return rows.map(toJob);
 }
 
-export const postgresQaAgentJobRepository = { create, find, list, save, openForFeature, runningJob, interruptStale, waitingForAi };
+/** Fully automatic jobs a backend stop interrupted within the last `withinMs` (older ones stay as they are). */
+async function interruptedAutonomous(withinMs) {
+  const { rows } = await query(
+    `${SELECT} WHERE j.status = 'interrupted' AND j.options->>'autonomous' = 'true'
+        AND j.updated_at > now() - ($1::bigint * interval '1 millisecond') ORDER BY j.created_at`,
+    [Math.round(withinMs)]
+  );
+  return rows.map(toJob);
+}
+
+export const postgresQaAgentJobRepository = {
+  create,
+  find,
+  list,
+  save,
+  openForFeature,
+  runningJob,
+  interruptStale,
+  waitingToResume,
+  interruptedAutonomous,
+};

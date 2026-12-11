@@ -415,11 +415,17 @@ by default (see *Fully automatic mode* below), or waiting for a person's approva
   A commit without such a section starts no agent run and gets no test cases; nothing is guessed from the
   code. Its feature appears under *Features* with its missing requirements flagged. If another agent run is
   working, the commit's run starts when that one pauses or finishes (up to 30 minutes). If it cannot start,
-  the reason is shown on the commit, and it can be started from the Live Execution Monitor.
+  the reason is shown on the commit, and it can be started from the Live Execution Monitor. (In fully
+  automatic mode, below, runs are queued instead and never need to be started by a person.)
 - **One commit at a time,** in the order received. If another run is using the QA instance, the commit waits
-  (status *Waiting*) and retries every 15 s for up to 30 minutes. The same commit sent twice is processed once.
-- **Backend restart:** commits still being processed are marked *Failed* with a message. Their tests can be
-  started again from the dashboard.
+  (status *Waiting*) and retries every 15 s until it is free (each run has its own time limit). The same
+  commit sent twice is processed once.
+- **Backend down when you commit:** the hook adds the commit to `.git/bugsnap-qa-pending.jsonl` (the commit
+  itself is never blocked). The backend receives the queued commits by itself when it starts, and also
+  whenever the next commit reaches it. A server error (5xx) from the backend queues the commit the same way.
+- **Backend restart while a commit is processed:** it is processed again when the backend starts, from where it
+  got to: its feature, agent run and related test run are reused. A related test run the restart cut short
+  before any test reported a result is started again.
 
 Statuses: `received` → `analysing` → (`waiting`) → `running` → `completed`, or `no_related_tests`,
 `skipped` (the commit changes no files) or `failed` (with the reason). These are the related tests; the
@@ -468,7 +474,12 @@ Things to know:
   tested), and each commit needs about 3 to 13, so on the free tier expect waits.
 - If the AI is not configured or fails for another reason, the agent run fails at that stage (the reason is on
   the monitor page; *Retry from the failed stage*); related tests still run.
-- If the QA instance is busy, the agent waits (up to 30 minutes) instead of failing.
+- **Nothing waits for a person.** One agent run works at a time. A commit made while another agent run is
+  working gets its run **queued** (status *Queued*, `waitingFor: { stage, reason: "queued", resumeAt, since }`),
+  and queued runs start by themselves, oldest first, when the agent is free. If the QA instance is busy, the
+  agent waits until it is free. If the backend stops during a fully automatic run, the run continues from the
+  interrupted stage when the backend starts again (runs interrupted more than `QA_AGENT_AI_QUOTA_MAX_WAIT_MS`
+  ago are left as they are). The only thing that has to be running is the backend itself.
 - Each such commit costs AI requests: inference, generation, automation plans and failure analyses.
 - Agent runs started from the dashboard are unchanged: they still wait for a person's approvals.
 - `QA_AGENT_AUTONOMOUS=false` in `backend/.env` turns it off. Commits then only run related approved tests, and an
@@ -636,7 +647,20 @@ judged by the gate file on its **target** branch, so it cannot weaken its own ga
   - `bundle.json`: what the dashboard imports.
   - Evidence: screenshots and traces of failures, under `artifacts/`.
   - `pending-test-cases.json`, `summary.md` and the backend log.
+- **Artifact `QA-Agent-Report.pdf`** (14 days): the PDF report on its own, **not zipped** (`archive: false`), so it
+  downloads as a PDF file and opens directly. The job summary links to it. GitHub zips every other artifact,
+  including `qa-agent-results`. In the dashboard, each pipeline page and run report also downloads the PDF directly.
 - **Job summary** and **one pull request comment**. The comment is found again by a hidden marker and updated on the next run.
+  The job summary also has the **detailed report** (`scripts/ci-report.js qa-agent`). It covers the build, change impact and changed files,
+  every test result with its actual result, the failure analysis, the bugs (defect reports), the quality gate rules, release readiness
+  and the recommendations.
+- **Job "Test suite: every Playwright test"** (same workflow): runs the project's own tests: unit, API, database,
+  the Chrome extension end to end (Instant Replay included), the dashboard, Jira, FlowPilot and CI. Every outside service is
+  a fake from `tests/mocks`, so no secret is used. Its outputs:
+  - **Job summary**: totals per area, each failed test with its error, flaky tests, and every test per file (`scripts/ci-report.js tests`).
+  - **`Test-Report.pdf`**: the same report as a single PDF file, not zipped.
+  - **`playwright-report`**: the interactive HTML report (zipped by GitHub).
+  - **`test-failure-evidence`**: screenshots and traces, uploaded only when a test failed.
 - **Dashboard:** *AI QA Agent → CI/CD Automation*.
   - *Pipeline Overview*: metrics, trend, recent commits and detected features.
   - *Pipeline History*.

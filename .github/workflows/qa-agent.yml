@@ -7,8 +7,13 @@
 # failures, prepare defect drafts, build the reports and evaluate the quality gate (qa/quality-gates.json).
 #
 # Outputs: the "qa-agent-results" artifact (HTML/PDF/Excel/JSON reports, JUnit XML, screenshots,
-# traces, the bundle the dashboard imports), the job summary and one pull request comment.
+# traces, the bundle the dashboard imports), the PDF report on its own (QA-Agent-Report.pdf, not
+# zipped), a detailed job summary and one pull request comment.
 # The step fails when the enforced gate is FAILED or BLOCKED.
+#
+# A second job, "Test suite", runs the project's own Playwright tests (unit, API, database, the Chrome
+# extension end to end including Instant Replay, dashboard, Jira, FlowPilot, CI) with mocks for every
+# outside service, and reports every test in its job summary and in Test-Report.pdf (not zipped).
 #
 # Safety:
 #   - Read-only checkout without stored credentials. No deployment, no push and no commit.
@@ -135,6 +140,12 @@ jobs:
           GITHUB_TOKEN: ${{ github.token }}
         run: node scripts/qa-ci.js run --out qa-agent-results --timeout 3000000
 
+      # Everything in the run's summary page: every test result, the failure analysis, the bugs, the
+      # quality gate rules, risks and recommendations (scripts/ci-report.js).
+      - name: Detailed report in the job summary
+        if: ${{ !cancelled() }}
+        run: node scripts/ci-report.js qa-agent --report qa-agent-results/report.json --summary
+
       - name: Add the backend log
         if: ${{ !cancelled() }}
         run: |
@@ -148,4 +159,134 @@ jobs:
           name: qa-agent-results
           path: qa-agent-results
           if-no-files-found: warn
+          retention-days: 14
+
+      # The PDF report on its own, NOT zipped: it downloads as QA-Agent-Report.pdf and opens directly.
+      # (GitHub zips every artifact unless "archive: false"; then the file name is the artifact name.)
+      - name: Prepare the PDF report
+        if: ${{ !cancelled() && hashFiles('qa-agent-results/report.pdf') != '' }}
+        run: cp qa-agent-results/report.pdf "$RUNNER_TEMP/QA-Agent-Report.pdf"
+
+      - name: Upload the PDF report (not zipped)
+        id: pdf-report
+        if: ${{ !cancelled() && hashFiles('qa-agent-results/report.pdf') != '' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          path: ${{ runner.temp }}/QA-Agent-Report.pdf
+          archive: false
+          if-no-files-found: warn
+          retention-days: 14
+
+      - name: Link the PDF report in the job summary
+        if: ${{ !cancelled() && steps.pdf-report.outputs.artifact-url != '' }}
+        env:
+          PDF_URL: ${{ steps.pdf-report.outputs.artifact-url }}
+        run: |
+          {
+            echo ''
+            echo "**PDF report:** [QA-Agent-Report.pdf]($PDF_URL) (a single PDF file, not a zip)"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+  tests:
+    name: 'Test suite: every Playwright test'
+    runs-on: ubuntu-latest
+    timeout-minutes: 75
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
+    permissions:
+      contents: read
+    services:
+      postgres:
+        image: postgres:17@sha256:97fb53376be3e4fb1a8a61421daa69dcc3bf2fa39bda3259f5245f9a455af1a9 # postgres:17
+        env:
+          POSTGRES_USER: bugsnap
+          POSTGRES_DB: bugsnap_ai_test
+          # Throw-away databases in a container that exists only for this job: no password is stored or needed.
+          POSTGRES_HOST_AUTH_METHOD: trust
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U bugsnap"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      DB_HOST: localhost
+      DB_PORT: '5432'
+      DB_USER: bugsnap
+      CI: 'true'
+    steps:
+      - name: 'Checkout (full history, for the commit trigger tests)'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Set up Node.js
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: '**/package-lock.json'
+
+      - name: Install dependencies
+        run: |
+          npm ci
+          npm ci --prefix backend
+          npm ci --prefix frontend
+
+      - name: Install Playwright Chromium
+        run: npx playwright install --with-deps chromium
+
+      - name: Create the test databases
+        run: |
+          # The test servers in playwright.config.js migrate and empty these themselves.
+          for db in bugsnap_ai_dashboard_test bugsnap_ai_jira_test bugsnap_ai_flowpilot_test \
+                    bugsnap_ai_qa_run_test bugsnap_ai_qa_run_dashboard_test \
+                    bugsnap_ai_ci_test bugsnap_ai_qa_run_ci_test bugsnap_ai_ci_dashboard_test; do
+            psql -h localhost -U bugsnap -d bugsnap_ai_test -c "CREATE DATABASE $db OWNER bugsnap"
+          done
+
+      # The AI, Jira, FlowPilot and GitHub are the fakes in tests/mocks: no secret is used or needed.
+      - name: Run every test
+        id: run-tests
+        run: npx playwright test
+
+      - name: Detailed report in the job summary, and the PDF
+        if: ${{ !cancelled() }}
+        run: node scripts/ci-report.js tests --results test-summary/results.json --pdf "$RUNNER_TEMP/Test-Report.pdf" --summary
+
+      - name: Upload the PDF report (not zipped)
+        id: test-pdf
+        if: ${{ !cancelled() && hashFiles('test-summary/results.json') != '' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          path: ${{ runner.temp }}/Test-Report.pdf
+          archive: false
+          if-no-files-found: warn
+          retention-days: 14
+
+      - name: Link the PDF report in the job summary
+        if: ${{ !cancelled() && steps.test-pdf.outputs.artifact-url != '' }}
+        env:
+          PDF_URL: ${{ steps.test-pdf.outputs.artifact-url }}
+        run: echo "**PDF report:** [Test-Report.pdf]($PDF_URL) (a single PDF file, not a zip)" >> "$GITHUB_STEP_SUMMARY"
+
+      # Interactive: every test with its steps, and the screenshots and traces of failures.
+      - name: Upload the interactive HTML report
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: playwright-report
+          path: playwright-report
+          if-no-files-found: warn
+          retention-days: 14
+
+      - name: Upload failure evidence (screenshots, traces)
+        if: ${{ failure() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: test-failure-evidence
+          path: test-results
+          if-no-files-found: ignore
           retention-days: 14

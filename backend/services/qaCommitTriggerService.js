@@ -15,6 +15,12 @@
 //      isolated QA instance, exactly like a run started from the dashboard.
 // Related tests (step 3) never include data-changing test cases: those need a person to approve them
 // for a run. In fully automatic mode the agent's own approvals are labelled "agent" everywhere.
+//
+// Nothing here needs a person to keep going: a commit made while the backend is down is queued by the
+// hook (scripts/qa-commit-trigger.js) and sent when the backend starts; a commit the backend was
+// processing when it stopped is processed again from where it got to; busy runs are waited for.
+import fs from 'node:fs/promises';
+import path from 'node:path';
 import config from '../config/env.js';
 import {
   qaAutomationRepository,
@@ -28,7 +34,7 @@ import { findRelatedFeatures, selectRunnableCases } from '../qa-agent/commitTrig
 import { parseCommitMessage } from '../qa-agent/commitTrigger/commitMessage.js';
 import { startAutonomousJob, startJob } from './qaAgentService.js';
 import { createFeature } from './qaFeatureService.js';
-import { startRun } from './qaExecutionService.js';
+import { settleStaleRuns, startRun } from './qaExecutionService.js';
 import { readiness } from './qaAutomationService.js';
 
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
@@ -38,10 +44,13 @@ const FINISHED_RUN = new Set(['passed', 'failed', 'error', 'cancelled']);
 
 // Overridable in tests only, so a waiting trigger can be checked without waiting minutes.
 export const timing = {
-  busyRetryMs: 15_000, // another run is in progress: try again after this long
-  busyGiveUpMs: 30 * 60_000, // ...for at most this long
+  busyRetryMs: 15_000, // another run is in progress: try again after this long (as long as it takes)
+  busyGiveUpMs: 30 * 60_000, // agent runs a person continues (not fully automatic): give up starting after this long
   pollMs: 3_000, // how often a started run is checked
 };
+
+/** Commits the hook could not send (backend down), one JSON object per line; inside the .git folder. */
+export const PENDING_FILE = 'bugsnap-qa-pending.jsonl';
 
 const log = (message) => console.log(`[BugSnap AI] QA commit trigger: ${message}`);
 const warn = (message) => console.warn(`[BugSnap AI] QA commit trigger: ${message}`);
@@ -87,9 +96,11 @@ function assertEnabled() {
  * POST /api/qa-agent/commit-trigger { commit, branch? }
  * @returns {{ trigger: object, created: boolean }} created=false when this commit was already received
  */
-export async function triggerCommit(body) {
+export async function triggerCommit(body, { fromQueue = false } = {}) {
   assertEnabled();
   const request = validate(body);
+  // A commit the hook queued earlier (e.g. while the backend was still starting) is received now too.
+  if (!fromQueue) receivePendingCommits().catch((error) => warn(`could not receive queued commits: ${error.message}`));
   const sha = await resolveCommit(request.commit, 'commit'); // 400 when it is not a commit of this repository
   const existing = await qaCommitTriggerRepository.findByCommit(sha);
   if (existing) return { trigger: existing, created: false };
@@ -105,15 +116,24 @@ export async function triggerCommit(body) {
   if (!trigger) return { trigger: await qaCommitTriggerRepository.findByCommit(sha), created: false };
 
   log(`${trigger.triggerKey} received for ${shortSha} "${trigger.subject}"${request.branch ? ` on ${request.branch}` : ''}.`);
+  enqueue(trigger);
+  return { trigger, created: true };
+}
+
+/** Adds a trigger to the one-at-a-time background queue. */
+function enqueue(trigger) {
   working.add(trigger.id);
   queue = queue
     .then(() => processTrigger(trigger))
     .catch((error) => warn(`${trigger.triggerKey} stopped unexpectedly: ${error.message}`))
     .finally(() => working.delete(trigger.id));
-  return { trigger, created: true };
 }
 
-/** The whole background job of one trigger; every outcome ends in a final status with a message. */
+/**
+ * The whole background job of one trigger; every outcome ends in a final status with a message.
+ * Also continues a trigger a stopped backend left unfinished: its feature, agent run and test run are
+ * reused rather than created again.
+ */
 async function processTrigger(trigger) {
   const update = (values) => qaCommitTriggerRepository.update(trigger.id, values);
   try {
@@ -124,25 +144,27 @@ async function processTrigger(trigger) {
     // commit with an empty body cannot have test cases generated until a person adds requirements.
     const body = await runGit(['log', '-1', '--format=%b', trigger.commit]);
     const written = parseCommitMessage(body);
-    let feature;
-    try {
-      feature = await createFeature(
-        {
-          name: `Commit ${trigger.shortSha}: ${trigger.subject || '(no message)'}`.slice(0, 150),
-          description: written.description,
-          acceptanceCriteria: written.criteria,
-          detection: { source: 'git_commit', commit: trigger.commit },
-        },
-        { requirementsSource: written.criteria.length ? 'commit_message' : 'person' }
-      );
-    } catch (error) {
-      if (error instanceof ValidationError) {
-        const reason = error.details?.map((detail) => detail.message).join(' ') || error.message;
-        log(`${trigger.triggerKey} skipped: ${reason}`);
-        await update({ status: 'skipped', message: reason });
-        return;
+    let feature = trigger.feature ? await qaFeatureRepository.findById(trigger.feature.id) : null;
+    if (!feature) {
+      try {
+        feature = await createFeature(
+          {
+            name: `Commit ${trigger.shortSha}: ${trigger.subject || '(no message)'}`.slice(0, 150),
+            description: written.description,
+            acceptanceCriteria: written.criteria,
+            detection: { source: 'git_commit', commit: trigger.commit },
+          },
+          { requirementsSource: written.criteria.length ? 'commit_message' : 'person' }
+        );
+      } catch (error) {
+        if (error instanceof ValidationError) {
+          const reason = error.details?.map((detail) => detail.message).join(' ') || error.message;
+          log(`${trigger.triggerKey} skipped: ${reason}`);
+          await update({ status: 'skipped', message: reason });
+          return;
+        }
+        throw error;
       }
-      throw error;
     }
     await update({ featureId: feature.id });
 
@@ -162,7 +184,7 @@ async function processTrigger(trigger) {
     } else {
       await update({ agentNote: 'No "Acceptance:" section in the commit message: no test cases were generated.' });
     }
-    if (note) {
+    if (note && !trigger.agentJob) {
       const pending = startAgentFor(trigger, feature, note, autonomous, inferFromCommit).finally(() => starting.delete(pending));
       starting.add(pending);
     }
@@ -198,10 +220,12 @@ async function processTrigger(trigger) {
       return;
     }
 
-    // 4. Run them; wait while another run uses the QA instance.
+    // 4. Run them; wait while another run uses the QA instance. After a restart: the run it had
+    //    started, unless the restart cut it short before any test reported a result.
     log(`${trigger.triggerKey}: ${related.length} related feature(s), running ${selected.length} test case(s), ${leftOut.length} left out.`);
-    const run = await startWhenFree(trigger, selected, update);
-    if (!run) return;
+    let run = trigger.run ? await qaAutomationRepository.findRun(trigger.run.id) : null;
+    if (run && FINISHED_RUN.has(run.status) && run.status !== 'cancelled' && run.totals.passed + run.totals.failed === 0) run = null;
+    if (!run) run = await startWhenFree(trigger, selected, update);
     await update({ status: 'running', runId: run.id, message: `${run.runKey} is running ${selected.length} test case(s).` });
 
     // 5. Wait for the result.
@@ -222,8 +246,8 @@ async function processTrigger(trigger) {
   }
 }
 
+/** Starts the related tests, waiting as long as another test run uses the QA instance (runs have their own time limit). */
 async function startWhenFree(trigger, selected, update) {
-  const giveUpAt = Date.now() + timing.busyGiveUpMs;
   let waiting = false;
   for (;;) {
     try {
@@ -234,9 +258,6 @@ async function startWhenFree(trigger, selected, update) {
       });
     } catch (error) {
       if (error.code !== 'RUN_IN_PROGRESS') throw error; // environment unavailable, not ready...: failed with its message
-      if (Date.now() >= giveUpAt) {
-        throw new Error(`Another test run kept the QA instance busy for ${Math.round(timing.busyGiveUpMs / 60_000)} minutes: this commit's tests did not run.`);
-      }
       if (!waiting) {
         waiting = true;
         log(`${trigger.triggerKey}: another test run is in progress, waiting for it to finish.`);
@@ -273,9 +294,11 @@ async function startAgentFor(trigger, feature, note, autonomous, inferFromCommit
       const job = autonomous
         ? await startAutonomousJob(feature.id, 'Commit hook', { inferFromCommit })
         : await startJob({ featureId: feature.id, executedBy: 'Commit hook', generate: 'if-none' });
-      log(`${trigger.triggerKey}: started ${job.jobKey} for ${feature.featureKey}${autonomous ? ' (fully automatic)' : ''}. ${note}`);
+      // Fully automatic runs never wait here: behind another agent run they are queued and start by themselves.
+      const queued = job.status === 'waiting';
+      log(`${trigger.triggerKey}: ${queued ? 'queued' : 'started'} ${job.jobKey} for ${feature.featureKey}${autonomous ? ' (fully automatic)' : ''}. ${note}`);
       const next = autonomous
-        ? `${job.jobKey} ${inferFromCommit ? 'infers the requirements, ' : ''}generates, approves, automates and runs the test cases, creates bugs for product defects and writes the report, without a person.`
+        ? `${job.jobKey} ${queued ? 'is queued behind another agent run and then ' : ''}${inferFromCommit ? 'infers the requirements, ' : ''}generates, approves, automates and runs the test cases, creates bugs for product defects and writes the report, without a person.`
         : `${job.jobKey} generates draft test cases; approve them in the Test Case Repository, then press Continue in the Live Execution Monitor.`;
       await save({ agentJobId: job.id, agentNote: `${note} ${next}` });
       return;
@@ -313,12 +336,64 @@ export async function getTrigger(id) {
   return { ...trigger, run: run ? { ...trigger.run, totals: run.totals } : trigger.run };
 }
 
-/** At backend start: triggers the previous backend process left unfinished cannot continue. */
+/**
+ * At backend start, so no commit needs a person:
+ *   1. triggers the previous backend process left unfinished are processed again, from where they got to;
+ *   2. commits the hook queued while the backend was down (PENDING_FILE) are received now.
+ */
 export async function recoverCommitTriggers() {
-  const count = await qaCommitTriggerRepository.failUnfinished(
-    'The backend restarted before this commit was processed. Start its tests from the dashboard if you still need them.'
-  );
-  if (count) warn(`${count} unfinished commit trigger(s) from before the restart were marked failed.`);
+  if (!config.qaAgent.commitTrigger.enabled || config.qaAgent.executionDisabled) return;
+  await settleStaleRuns(); // runs the stopped backend left "running" have ended
+  const unfinished = await qaCommitTriggerRepository.listUnfinished();
+  for (const trigger of unfinished) {
+    log(`${trigger.triggerKey} (${trigger.shortSha}) was unfinished when the backend stopped: processing it again.`);
+    enqueue(trigger);
+  }
+  await receivePendingCommits();
+}
+
+/**
+ * Receives the commits the hook queued while the backend was unreachable, in commit order. The file is
+ * renamed before it is read, so a hook writing at the same moment starts a new one; a commit that cannot
+ * be received (e.g. no longer in the repository) is logged and dropped, one that is already known is skipped.
+ * @returns {Promise<number>} commits received
+ */
+export async function receivePendingCommits() {
+  if (!config.qaAgent.commitTrigger.enabled || config.qaAgent.executionDisabled) return 0;
+  let file;
+  try {
+    file = path.resolve(config.qaAgent.repoDir, (await runGit(['rev-parse', '--git-path', PENDING_FILE])).trim());
+  } catch (error) {
+    warn(`could not locate the queue of commits made while the backend was down: ${error.message}`);
+    return 0;
+  }
+  const taken = `${file}.${process.pid}.receiving`;
+  try {
+    await fs.rename(file, taken);
+  } catch (error) {
+    if (error.code !== 'ENOENT') warn(`could not read ${file}: ${error.message}`);
+    return 0;
+  }
+  const lines = (await fs.readFile(taken, 'utf8')).split(/\r?\n/).filter((line) => line.trim());
+  let received = 0;
+  for (const line of lines) {
+    let entry;
+    try {
+      entry = JSON.parse(line);
+    } catch {
+      warn(`skipped an unreadable line in ${PENDING_FILE}.`);
+      continue;
+    }
+    try {
+      const { created } = await triggerCommit({ commit: entry.commit, branch: entry.branch ?? null }, { fromQueue: true });
+      if (created) received += 1;
+    } catch (error) {
+      warn(`queued commit ${String(entry.commit).slice(0, 12)} was not received: ${error.message}`);
+    }
+  }
+  await fs.rm(taken, { force: true });
+  if (received) log(`${received} commit(s) made while the backend was down received from the hook's queue.`);
+  return received;
 }
 
 /** For tests: resolves when every received commit has been processed. */

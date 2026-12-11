@@ -42,6 +42,8 @@ function toTrigger(row) {
           jobKey: row.job_key,
           status: row.job_status,
           waitingFor: row.job_waiting_for?.stage ?? null,
+          // 'ai_quota' / 'queued': a fully automatic run that continues by itself; otherwise a person's step.
+          waitingReason: row.job_waiting_for?.reason ?? null,
           // Set while a fully automatic run waits for the AI quota: when it resumes by itself.
           aiQuotaResumeAt: row.job_waiting_for?.reason === 'ai_quota' ? row.job_waiting_for.resumeAt ?? null : null,
         }
@@ -107,13 +109,11 @@ export const postgresQaCommitTriggerRepository = {
     return this.findById(id);
   },
 
-  /** Triggers left unfinished by a backend that stopped: marked failed (nothing is still working on them). */
-  async failUnfinished(message) {
-    const { rowCount } = await run(
-      `UPDATE qa_commit_triggers SET status = 'failed', message = $1, updated_at = now(), finished_at = now()
-        WHERE status NOT IN (${FINAL.map((s) => `'${s}'`).join(', ')})`,
-      [message]
+  /** Triggers a backend that stopped left unfinished, oldest first (processed again at the next start). */
+  async listUnfinished() {
+    const { rows } = await run(
+      `SELECT ${COLUMNS} ${FROM} WHERE t.status NOT IN (${FINAL.map((s) => `'${s}'`).join(', ')}) ORDER BY t.seq`
     );
-    return rowCount;
+    return rows.map(toTrigger);
   },
 };

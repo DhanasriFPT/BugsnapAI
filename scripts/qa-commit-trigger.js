@@ -6,6 +6,10 @@
 // (QA_AGENT_AUTONOMOUS) or with a person's approvals (docs/QA_AGENT.md, "Automatic runs after a commit").
 // It never blocks or fails a commit: whatever happens, it prints one line and exits with 0.
 //
+// When the backend cannot be reached (or answers with a server error), the commit is not lost: it is
+// added to .git/bugsnap-qa-pending.jsonl, and the backend receives the queued commits by itself when it
+// starts (or when the next commit reaches it). No one has to resend anything.
+//
 // Settings (environment variables):
 //   BUGSNAP_QA_URL   backend address (default http://localhost:5000)
 //   BUGSNAP_SKIP_QA  1 = do nothing for this commit (e.g. BUGSNAP_SKIP_QA=1 git commit ...)
@@ -14,6 +18,7 @@ import fs from 'node:fs';
 
 const TIMEOUT_MS = 3000;
 const prefix = '[BugSnap QA]';
+const PENDING_FILE = 'bugsnap-qa-pending.jsonl'; // same name as PENDING_FILE in backend/services/qaCommitTriggerService.js
 
 function git(...args) {
   return execFileSync('git', args, { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], windowsHide: true }).trim();
@@ -30,6 +35,17 @@ function operationInProgress() {
     }
   }
   return null;
+}
+
+/** Queues the commit for the backend to receive when it is up again; false when even that failed. */
+function queueForLater(commit, branch) {
+  try {
+    const file = git('rev-parse', '--git-path', PENDING_FILE);
+    fs.appendFileSync(file, `${JSON.stringify({ commit, branch, at: new Date().toISOString() })}\n`);
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 async function main() {
@@ -55,9 +71,15 @@ async function main() {
       signal: AbortSignal.timeout(TIMEOUT_MS),
     });
   } catch {
-    return console.log(`${prefix} Backend not reachable at ${base}: no tests ran for ${commit.slice(0, 7)}. Start it with "npm run dev:backend".`);
+    if (queueForLater(commit, branch)) {
+      return console.log(`${prefix} Backend not reachable at ${base}: ${commit.slice(0, 7)} is queued and tested automatically when the backend starts.`);
+    }
+    return console.log(`${prefix} Backend not reachable at ${base}, and the commit could not be queued: no tests ran for ${commit.slice(0, 7)}.`);
   }
   const body = await response.json().catch(() => ({}));
+  if (response.status >= 500 && queueForLater(commit, branch)) {
+    return console.log(`${prefix} The backend could not take the commit now (${response.status}): ${commit.slice(0, 7)} is queued and sent again by the backend.`);
+  }
   if (response.ok) {
     if (body.duplicate) return console.log(`${prefix} ${body.triggerKey} already received this commit (${body.status}): nothing new to do.`);
     return console.log(
