@@ -47,6 +47,7 @@ export const timing = {
   busyRetryMs: 15_000, // another run is in progress: try again after this long (as long as it takes)
   busyGiveUpMs: 30 * 60_000, // agent runs a person continues (not fully automatic): give up starting after this long
   pollMs: 3_000, // how often a started run is checked
+  pendingCheckMs: 60_000, // how often the hook's queue of commits made while the backend was down is checked
 };
 
 /** Commits the hook could not send (backend down), one JSON object per line; inside the .git folder. */
@@ -350,7 +351,16 @@ export async function recoverCommitTriggers() {
     enqueue(trigger);
   }
   await receivePendingCommits();
+  // Also later: a hook that could not reach this backend while it was starting (or restarting) queued
+  // its commit after the check above. Checking is one rename attempt, so a minute costs nothing.
+  clearInterval(pendingTimer);
+  pendingTimer = setInterval(() => {
+    receivePendingCommits().catch((error) => warn(`could not receive queued commits: ${error.message}`));
+  }, timing.pendingCheckMs);
+  pendingTimer.unref?.();
 }
+
+let pendingTimer = null;
 
 /**
  * Receives the commits the hook queued while the backend was unreachable, in commit order. The file is
