@@ -10,7 +10,7 @@ import { pool, withTransaction } from '../db/pool.js';
 import { toAppError } from '../db/errors.js';
 import { qaAutomationRepository, qaFeatureRepository, qaTestCaseRepository } from '../repositories/index.js';
 import { AppError, NotFoundError, ValidationError } from '../utils/errors.js';
-import { generateJson, AiProviderError } from '../ai/geminiClient.js';
+import { generateJson, AiProviderError, rateLimitMessage } from '../ai/geminiClient.js';
 import { AiOutputError } from '../ai/reportSchema.js';
 import { redactDeep } from '../ai/redact.js';
 import {
@@ -77,7 +77,8 @@ const PROVIDER_ERRORS = {
 
 export function toAiError(error, featureId, { task = 'QA test generation', invalid = 'The AI returned invalid test cases. Nothing was saved. Please try again.', subject = `feature ${featureId}` } = {}) {
   if (error instanceof AiProviderError) {
-    const [status, code, message] = PROVIDER_ERRORS[error.kind] || PROVIDER_ERRORS.unavailable;
+    const [status, code, fixed] = PROVIDER_ERRORS[error.kind] || PROVIDER_ERRORS.unavailable;
+    const message = error.kind === 'rate-limit' ? rateLimitMessage(error.retryAfterSeconds) : fixed;
     return new AppError(status, message, undefined, {
       code,
       logMessage: `${task} for ${subject} failed: ${error.kind} (${error.message})`,

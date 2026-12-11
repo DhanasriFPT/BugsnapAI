@@ -72,6 +72,7 @@ export function layoutReport(report) {
       ['Total test cases', t.total], ['Newly generated (drafts)', t.newlyGenerated], ['Reused (approved catalog)', t.reused],
       ['Approved', t.approved], ['Pending approval', t.pendingApproval], ['Automated', t.automated], ['Manual', t.manual],
       ['AI test generation', t.generation ? `${t.generation.status}: ${t.generation.message}` : 'Not used'],
+      ['Fully automatic mode', t.autonomous?.enabled ? `On: ${t.agentApproved || 0} approved by the agent, ${t.agentApprovedRun || 0} of them run (not reviewed by a person)` : t.autonomous?.reason ? `Off: ${t.autonomous.reason}` : 'Off'],
     ] },
   ]);
 

@@ -345,4 +345,29 @@ test.describe('CI: JUnit, ZIP and the pipeline report', () => {
     const pdf = await renderPipelinePdf(report);
     expect(pdf.subarray(0, 5).toString()).toBe('%PDF-');
   });
+
+  test('CI-U20: fully automatic mode is a validated policy switch, off by default, and its unreviewed tests are a stated risk', () => {
+    expect(DEFAULT_GATE_CONFIG.policy.autonomous).toBe(false);
+    expect(parseGateConfig({ policy: { autonomous: true } }).config.policy.autonomous).toBe(true);
+    expect(parseGateConfig({ policy: { autonomous: 'yes' } }).errors[0]).toContain('invalid value');
+
+    const pipeline = {
+      id: 'p2', pipelineKey: 'CI-006', status: 'completed', origin: 'local', trigger: 'push', mode: 'impacted', branch: 'feature/b', headSha: B,
+      change: { totalFiles: 1, files: [{ path: 'frontend/src/B.jsx', status: 'added' }], classification: classifyChange([{ path: 'frontend/src/B.jsx', status: 'added' }], ['feat: b']) },
+      impact: { mapped: [], modules: [], apis: [], pages: [], risk: { level: 'low', reasons: [] } },
+      selection: {
+        autonomous: { enabled: true, reason: 'Fully automatic' },
+        selected: [{ caseKey: 'TC_B_001' }, { caseKey: 'TC_B_002', agentApproved: true }],
+        generated: { status: 'generated', message: 'ok', testCases: [{ caseKey: 'TC_B_002', status: 'approved', approvedBy: 'agent' }, { caseKey: 'TC_B_003', status: 'approved', approvedBy: 'agent' }] },
+      },
+      runIds: ['r2'], failures: [], defects: [],
+      gate: { status: 'PASSED', enforced: true, rules: [], reasons: [], requiredActions: [] },
+    };
+    const run = { id: 'r2', runKey: 'RUN-010', environment: { name: 'Isolated QA instance' } };
+    const results = ['TC_B_001', 'TC_B_002'].map((caseKey, i) => ({ id: `y${i}`, caseKey, title: caseKey, status: 'passed', durationMs: 10, artifacts: [], testCase: {} }));
+    const s = buildPipelineReport({ pipeline, runs: [{ run, results }] }).sections;
+    expect(s.testCases).toMatchObject({ autonomous: { enabled: true }, agentApproved: 2, agentApprovedRun: 1, pendingApproval: 0, newlyGenerated: 2 });
+    expect(s.assessment.risks).toContain('Fully automatic mode: 1 executed test was generated and approved by the agent, not reviewed by a person.');
+    expect(s.assessment.recommendation).toMatch(/^READY WITH RISKS/);
+  });
 });

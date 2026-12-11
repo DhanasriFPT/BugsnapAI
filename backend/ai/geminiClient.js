@@ -163,3 +163,20 @@ export async function listGenerateContentModels() {
   }
   return models;
 }
+
+/**
+ * The message for a 429. A short wait is a per-minute limit; a long one (Gemini's free tier allows a fixed
+ * number of requests a day) means the quota is used up until the time Gemini gives.
+ * @param {number|undefined} retryAfterSeconds
+ * @param {Date} [now]
+ */
+export function rateLimitMessage(retryAfterSeconds, now = new Date()) {
+  if (!retryAfterSeconds || retryAfterSeconds <= 300) return 'The AI service rate limit was reached. Please wait a minute and try again.';
+  const at = new Date(now.getTime() + retryAfterSeconds * 1000);
+  const hours = Math.floor(retryAfterSeconds / 3600);
+  const minutes = Math.ceil((retryAfterSeconds % 3600) / 60);
+  const wait = hours ? `${hours} h ${minutes} min` : `${minutes} min`;
+  const time = at.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+  return `The AI quota is used up (the Gemini free tier allows a limited number of requests a day). It is available again in about ${wait}, around ${time}. Nothing was saved.`;
+}
+

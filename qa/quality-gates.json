@@ -13,8 +13,9 @@
     "requireApprovedTestsForCodeChanges": false
   },
   "policy": {
-    "$comment": "defects: draft | approval | create ('create' is used only by a backend that keeps its data, never on a CI runner).",
+    "$comment": "defects: draft | approval | create ('create' is used only by a backend that keeps its data, never on a CI runner). autonomous = fully automatic pushes. On a CI runner with the GEMINI_API_KEY secret (never for forks), the agent approves, automates and RUNS the test cases it generates and runs data-changing tests in the runner's throwaway database; the dashboard that imports the pipeline creates bugs for product defects if its QA_AGENT_AUTONOMOUS is on. The gate then rests on tests nobody reviewed (labelled everywhere). Set false to run only reviewed tests.",
     "runDataChangingTests": false,
+    "autonomous": true,
     "skipExecutionFor": ["documentation_only", "test_only"],
     "defects": "approval",
     "developBranches": ["develop", "development", "dev"],

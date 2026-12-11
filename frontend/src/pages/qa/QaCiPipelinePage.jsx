@@ -107,12 +107,23 @@ function Report({ pipeline, report }) {
       </Section>
 
       <Section id="ci-generated-heading" title="Generated test cases">
+        {pipeline.selection?.autonomous?.enabled && (
+          <p data-testid="ci-autonomous">
+            <span className="pill pill-warn">Fully automatic</span> The agent approved and ran the tests it generated, and ran data-changing tests in
+            the runner’s throwaway database. Nobody reviewed those tests: the gate rests on them too.
+          </p>
+        )}
         <p>{generated?.message || 'No test case was generated.'}</p>
         {generated?.testCases?.length > 0 && (
           <ul data-testid="ci-generated">
             {generated.testCases.map((c) => (
               <li key={c.caseKey}>
-                <strong>{c.caseKey}</strong> {c.title} <span className="pill pill-warn">Draft: not run</span>
+                <strong>{c.caseKey}</strong> {c.title}{' '}
+                {c.status === 'approved' ? (
+                  <span className="pill pill-warn" title="Generated and approved by the agent in fully automatic mode: review it in the Test Case Repository">Approved by the agent: not reviewed</span>
+                ) : (
+                  <span className="pill pill-warn">Draft: not run</span>
+                )}
                 <span className="muted qa-small"> · {c.scenarioType} · {c.priority}</span>
               </li>
             ))}
@@ -201,10 +212,12 @@ function Report({ pipeline, report }) {
                 <p>
                   <strong>{d.title}</strong> <span className={`pill ${d.severity === 'critical' || d.severity === 'high' ? 'pill-bad' : 'pill-warn'}`}>{d.severity}</span>{' '}
                   <span className="pill">{DEFECT_STATE_LABELS[d.state] || d.state}</span>
-                  {d.relatedBug && <> · <Link to={`/captures/${d.relatedBug}`}>existing bug</Link></>}
+                  {d.relatedBug && <> · <Link to={`/captures/${d.relatedBug}`}>{d.state === 'created' ? 'bug created by the agent' : 'existing bug'}</Link></>}
+                  {d.autoCreate && d.state === 'draft' && <span className="pill">to be created by the agent on import</span>}
                 </p>
                 <p className="qa-small"><strong>Expected:</strong> {d.expected || '—'} <strong>Actual:</strong> {d.actual || '—'}</p>
                 <p className="muted qa-small">Suspected cause ({d.analysisSource === 'ai' ? 'AI, not verified' : 'rules'}): {d.suspectedCause}</p>
+                {d.note && <p className="muted qa-small">{d.note}</p>}
                 {d.state === 'draft' && d.runId && (
                   <p className="qa-small">
                     Review it and create the bug from the <Link to={`/qa-agent/runs/${d.runId}`}>test run</Link>.

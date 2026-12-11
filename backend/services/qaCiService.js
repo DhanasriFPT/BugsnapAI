@@ -9,7 +9,9 @@
 //                 the features that have approved tests (high / medium / low = uncertain)
 //    3 agent      the pipeline is accepted by the agent: its execution ID is the pipeline key
 //    4 generate   optional AI test design (existing requirement inference + test generation); the
-//                 result is DRAFTS waiting for a person; they never run in CI
+//                 result is DRAFTS waiting for a person; they never run in CI. With the gate policy
+//                 "autonomous" (fully automatic, like the local commit mode) the agent approves them,
+//                 generates and validates their automation, and they run with the approved tests
 //    5 validate   approved tests in scope: step plans compiled again and loaded by Playwright
 //    6 execute    real Playwright runs on the isolated QA instance (qaExecutionService)
 //    7 analyze    AI failure analysis when available (qaFailureService), else rule-based signals
@@ -34,13 +36,13 @@ import { computeSignals, failureSignature } from '../qa-agent/failureAnalysis/si
 import { parseCommitMessage } from '../qa-agent/commitTrigger/commitMessage.js';
 import { MODES, TRIGGERS } from '../qa-agent/ci/githubEvent.js';
 import { classifyChange } from '../qa-agent/ci/changeClassifier.js';
-import { mapFeatures, selectScope } from '../qa-agent/ci/scopeSelector.js';
+import { isSmoke, mapFeatures, selectScope } from '../qa-agent/ci/scopeSelector.js';
 import { evaluateGate, parseGateConfig } from '../qa-agent/ci/qualityGate.js';
 import { buildCatalog, parseCatalog } from '../qa-agent/ci/catalog.js';
 import { buildPipelineReport, pipelineTotals } from '../qa-agent/ci/pipelineReport.js';
 import { renderPipelineHtml, renderPipelineJunit, renderPipelinePdf, renderPipelineXlsx } from '../qa-agent/ci/pipelineRenderers.js';
 import { createGithubClient } from '../qa-agent/ci/githubApi.js';
-import { checkCompiled, readiness } from './qaAutomationService.js';
+import { MAX_AUTOMATE, checkCompiled, generateAutomation, readiness } from './qaAutomationService.js';
 import { cancelRun, startRun } from './qaExecutionService.js';
 import { analyzeFailure, createDefect } from './qaFailureService.js';
 import { createFeature } from './qaFeatureService.js';
@@ -316,12 +318,15 @@ async function processPipeline(pipeline, request, gates, gateErrors, state) {
     const manual = candidates.filter((c) => c.status === 'approved' && c.automationFeasibility === 'manual_required');
     const automatable = candidates.filter((c) => c.automationFeasibility !== 'manual_required');
     const skipFor = gates.policy.skipExecutionFor.includes(data.change.classification.primary) ? data.change.classification.primary : null;
+    // Fully automatic: only with AI (never for forks); data-changing tests run on the throw-away QA instance.
+    // Only on a CI runner: its database is thrown away after the job, so data-changing tests are harmless there.
+    const autonomous = gates.policy.autonomous && ci().runner && aiAvailable(request);
     const scope = selectScope({
       mode,
       mapped: data.mapped,
       cases: automatable,
       readinessOf: (c) => readiness(c, scripts.get(c.id)),
-      policy: gates.policy,
+      policy: { ...gates.policy, runDataChangingTests: gates.policy.runDataChangingTests || autonomous },
       maxPerRun: config.qaAgent.execution.maxCasesPerRun,
     });
     const inScopeManual = manual.filter((c) => mode === 'full' || mode === 'release' || data.mapped.some((m) => m.feature.id === c.feature.id && !m.uncertain));
@@ -336,11 +341,31 @@ async function processPipeline(pipeline, request, gates, gateErrors, state) {
       reasons: scope.reasons,
       catalog: { features: catalogFeatures.length, approvedTestCases: candidates.filter((c) => c.status === 'approved').length },
       executionSkipped: skipFor ? `${data.change.classification.categories[0]?.label || skipFor}: the policy skips test execution for this kind of change.` : null,
+      autonomous: {
+        enabled: autonomous,
+        reason: autonomous
+          ? 'Fully automatic (policy "autonomous"): the agent approves and runs the test cases it generates, and runs data-changing tests. They were not reviewed by a person.'
+          : gates.policy.autonomous ? `Policy "autonomous" is on, but ${!ci().runner ? 'this backend is not a CI runner (QA_CI_RUNNER=false)' : request.pullRequest?.fork ? 'this pull request comes from a fork' : 'AI is not available'}: approved tests only.` : null,
+      },
     };
     if (skipFor) data.selection.skippedSelected = data.selection.selected.splice(0);
 
-    // 4. Generate (optional AI, drafts only)
-    await stage('generate', async () => generateDrafts(request, data, mode));
+    // 4. Generate (optional AI). Drafts only, unless the pipeline is fully automatic. An AI failure (quota,
+    // timeout, invalid answer) is reported on this stage; the approved tests still run.
+    await stage('generate', async () => {
+      try {
+        const outcome = await generateDrafts(request, data, mode, autonomous);
+        if (!autonomous || data.selection.generated?.status !== 'generated') return outcome;
+        check();
+        const adopted = await adoptGenerated(data, candidates, scripts);
+        return `${data.selection.generated.message} ${adopted}`;
+      } catch (error) {
+        if (error instanceof PipelineStop) throw error;
+        const message = `AI test design failed: ${(error.message || 'unknown error').slice(0, 300)}. The approved tests still run.`;
+        data.selection.generated = { ...(data.selection.generated || {}), status: 'failed', message, testCases: data.selection.generated?.testCases || [] };
+        return ['failed', message];
+      }
+    });
     await save({ selection: data.selection });
 
     // 5. Validate
@@ -498,13 +523,13 @@ function aiAvailable(request) {
   return Boolean(ci().ai && request.ai && config.gemini.apiKey && config.gemini.model);
 }
 
-async function generateDrafts(request, data, mode) {
+async function generateDrafts(request, data, mode, autonomous = false) {
   const classification = data.change.classification;
   const why = !ci().ai ? 'AI is switched off for pipelines (QA_CI_AI=false).'
     : !request.ai ? (request.pullRequest?.fork ? 'Pull request from a fork: AI is never used for it.' : 'AI was not allowed for this pipeline.')
       : !config.gemini.apiKey || !config.gemini.model ? 'AI is not configured (no GEMINI_API_KEY secret): approved catalog tests only.'
         : !classification.testable || !['new_feature', 'feature_modification', 'bug_fix'].includes(classification.primary) ? 'The change has no new behaviour to design tests for.'
-          : data.mapped.some((m) => m.confidence === 'high') && classification.primary !== 'new_feature' ? 'The changed feature already has approved test cases: they are reused.'
+          : !autonomous && data.mapped.some((m) => m.confidence === 'high') && classification.primary !== 'new_feature' ? 'The changed feature already has approved test cases: they are reused.'
             : null;
   if (why) {
     data.selection.generated = { status: 'skipped', message: why, testCases: [] };
@@ -535,10 +560,60 @@ async function generateDrafts(request, data, mode) {
   data.selection.generated = {
     status: 'generated',
     featureKey: feature.featureKey,
+    featureId: feature.id,
     message: `${note} ${generated.testCases.length} draft test case(s) for ${feature.featureKey} wait for a person's approval; they did not run (${mode} scope).`,
     testCases: generated.testCases.map((c) => ({ caseKey: c.caseKey, title: c.title, scenarioType: c.scenarioType, testType: c.testType, priority: c.priority, steps: c.steps, expectedResult: c.expectedResult, requirementRefs: c.requirementRefs, status: c.status })),
   };
   return data.selection.generated.message;
+}
+
+/**
+ * Fully automatic pipelines: the agent approves the drafts it generated (recorded as approved by "agent",
+ * exactly like the local commit mode), generates and validates their automation from real page snapshots,
+ * and adds the runnable ones to the tests this pipeline executes.
+ */
+async function adoptGenerated(data, candidates, scripts) {
+  const generated = data.selection.generated;
+  const featureId = generated.featureId;
+  if (!featureId) return 'No generated test case to adopt.';
+  const drafts = (await qaTestCaseRepository.list({ featureId })).filter((c) => c.status === 'draft');
+  if (drafts.length) await withTransaction((client) => qaTestCaseRepository.approve(client, drafts.map((c) => c.id), 'agent'));
+  const approved = (await qaTestCaseRepository.list({ featureId })).filter((c) => c.status === 'approved');
+  const automatable = approved.filter((c) => c.automationFeasibility === 'automatable').slice(0, MAX_AUTOMATE);
+  let automation = '';
+  if (automatable.length) {
+    const result = await generateAutomation({ ids: automatable.map((c) => c.id) });
+    const count = (status) => result.scripts.filter((x) => x.status === status).length;
+    automation = ` Automation: ${count('validated')} validated, ${count('failed_validation')} failed validation, ${count('not_automatable')} not automatable.`;
+  }
+  const cases = await qaTestCaseRepository.list({ featureId });
+  const fresh = await qaAutomationRepository.scriptsFor(cases.map((c) => c.id));
+  let added = 0;
+  for (const c of cases) {
+    if (!candidates.some((x) => x.id === c.id)) candidates.push(c);
+    scripts.set(c.id, fresh.get(c.id));
+    const entry = { id: c.id, caseKey: c.caseKey, title: c.title, featureKey: c.feature.featureKey, priority: c.priority, agentApproved: true };
+    if (c.automationFeasibility === 'manual_required') {
+      data.selection.leftOut.push({ ...entry, reason: 'Manual test case (generated by the agent).', status: 'MANUAL' });
+      continue;
+    }
+    const state = readiness(c, fresh.get(c.id));
+    if (state.runnable) {
+      data.selection.selected.push({ ...entry, reason: 'generated and approved by the agent (not reviewed by a person)', needsApproval: state.needsApproval, smoke: isSmoke(c) });
+      added += 1;
+    } else {
+      data.selection.leftOut.push({ ...entry, status: 'NOT_RUN', reason: `Generated by the agent: ${state.blocker}` });
+    }
+  }
+  const byId = new Map(cases.map((c) => [c.id, c]));
+  generated.testCases = generated.testCases.map((t) => {
+    const c = cases.find((x) => x.caseKey === t.caseKey);
+    return c ? { ...t, status: c.status, approvedBy: c.approvedBy || 'agent', automationStatus: byId.get(c.id)?.automationStatus } : t;
+  });
+  generated.status = 'generated';
+  generated.adopted = added;
+  generated.message = generated.message.replace(/ wait for a person's approval; they did not run \([^)]*\)\./, ': approved automatically by the agent.');
+  return `${drafts.length} draft(s) approved by the agent (not reviewed by a person).${automation} ${added} added to this run.`;
 }
 
 /** Starts one run (waiting while another uses the QA instance), retries a failed start once, waits for it. */
@@ -655,6 +730,9 @@ async function prepareDefects(pipeline, request, gates, results, data, cases) {
         draft.relatedBug = earlier.captureId;
       }
     }
+    // Fully automatic pipelines: the dashboard that imports this pipeline creates the bug (a CI runner's
+    // database is discarded, so a bug created here would be lost).
+    if (data.selection?.autonomous?.enabled && ci().runner && draft.state === 'draft') draft.autoCreate = true;
     if (policy === 'create' && draft.state === 'draft') {
       try {
         const created = await createDefect(r.runId, r.id, {}, { createdBy: 'agent' });
@@ -668,7 +746,8 @@ async function prepareDefects(pipeline, request, gates, results, data, cases) {
   }
   await qaCiRepository.update(pipeline.id, { defects: data.defects, defectPolicy: policy });
   const drafts = data.defects.filter((d) => d.state === 'draft').length;
-  return `${data.defects.length} potential defect(s): ${drafts} draft(s) awaiting ${policy === 'draft' ? 'review' : 'a person\'s approval'}, ${data.defects.filter((d) => d.state === 'duplicate').length} duplicate(s), ${data.defects.filter((d) => d.state === 'created').length} created${note}.`;
+  const auto = data.defects.filter((d) => d.autoCreate).length;
+  return `${data.defects.length} potential defect(s): ${drafts} draft(s) ${auto ? `(${auto} to be created as BugSnap bugs automatically when the dashboard imports this pipeline)` : `awaiting ${policy === 'draft' ? 'review' : 'a person\'s approval'}`}, ${data.defects.filter((d) => d.state === 'duplicate').length} duplicate(s), ${data.defects.filter((d) => d.state === 'created').length} created${note}.`;
 }
 
 function gateMetrics({ data, results, runs, summary, candidates }) {
@@ -932,7 +1011,20 @@ export async function exportBundle(id) {
     pipeline: { ...rest, audit: audit.slice(-100) },
     runs: runs.map(({ run, results }) => ({ run, results })),
     artifacts,
+    // Fully automatic pipelines: the feature and test cases the agent generated and approved, so the
+    // dashboard keeps them (catalog format: validated step plans only, never code; secrets left out).
+    generated: await generatedCatalog(pipeline),
   };
+}
+
+async function generatedCatalog(pipeline) {
+  const generated = pipeline.selection?.generated;
+  if (!pipeline.selection?.autonomous?.enabled || !generated?.featureId || !UUID.test(generated.featureId)) return null;
+  const feature = await qaFeatureRepository.findById(generated.featureId);
+  if (!feature) return null;
+  const cases = (await qaTestCaseRepository.list({ featureId: feature.id })).filter((c) => c.approvedBy === 'agent');
+  const scripts = await qaAutomationRepository.scriptsFor(cases.map((c) => c.id));
+  return buildCatalog({ features: [feature], cases, scripts, source: { commit: pipeline.headSha, exportedBy: `CI pipeline ${pipeline.pipelineKey} (agent)` } }).catalog;
 }
 
 const RUN_STATUSES = ['passed', 'failed', 'error', 'cancelled'];
@@ -944,6 +1036,71 @@ const isoDate = (value) => {
   return Number.isNaN(time) || time < Date.UTC(2000, 0, 1) || time > Date.now() + 86_400_000 ? null : new Date(time).toISOString();
 };
 const RESULT_STATUSES = ['passed', 'failed', 'timed_out', 'skipped', 'error'];
+
+/**
+ * The feature and test cases a fully automatic pipeline generated, approved by the agent on the runner.
+ * Checked like a catalog (plans validated again, compiled here); given new keys in this database (the
+ * runner's keys may already be taken) and marked for review. Never fatal: a problem is noted.
+ * @returns {Promise<{ keys: Map<string,string>, featureKeys: Map<string,string>, note: string }>} runner key → local key
+ */
+async function importGeneratedCases(raw, p) {
+  const keys = new Map();
+  const featureKeys = new Map();
+  const { catalog, errors } = parseCatalog(raw);
+  if (!catalog || !catalog.features.length) return { keys, featureKeys, note: errors.length ? `; agent test cases not imported (${errors[0]})` : '' };
+  const existing = await qaCiRepository.existingTestCaseIds(catalog.testCases.map((c) => c.id));
+  const review = [`Generated and approved by the agent in CI pipeline ${text(p.pipelineKey, 20) || 'CI'} @ ${p.headSha.slice(0, 7)}; not reviewed by a person.`];
+  await withTransaction(async (client) => {
+    const featureIds = new Map();
+    for (const f of catalog.features) {
+      const found = await client.query('SELECT id, feature_key FROM qa_features WHERE id = $1', [f.id]);
+      if (found.rowCount) {
+        featureIds.set(f.id, found.rows[0].feature_key);
+        featureKeys.set(f.featureKey, found.rows[0].feature_key);
+        continue;
+      }
+      const { rows } = await client.query(
+        `INSERT INTO qa_features (id, name, description, acceptance_criteria, source, changed_files, impacted_modules, related_apis, ui_pages,
+                                  risk_level, risk_estimate, risk_set_by, requirements_source)
+         VALUES ($1, $2, $3, $4, 'manual', $5, $6, $7, $8, $9, $9, 'estimate', $10) RETURNING feature_key`,
+        [f.id, f.name, f.description, JSON.stringify(f.acceptanceCriteria), JSON.stringify(f.changedFiles), JSON.stringify(f.impactedModules),
+          JSON.stringify(f.relatedApis), JSON.stringify(f.uiPages), f.riskLevel, f.requirementsSource]
+      );
+      featureIds.set(f.id, rows[0].feature_key);
+      featureKeys.set(f.featureKey, rows[0].feature_key);
+    }
+    for (const c of catalog.testCases) {
+      if (existing.has(c.id)) continue;
+      const code = c.caseKey.split('_').slice(1, -1).join('_') || 'CI';
+      const { rows } = await client.query(
+        `INSERT INTO qa_test_cases (id, seq, case_key, feature_id, scenario, scenario_type, module, title, description, preconditions, test_data, steps,
+                                    expected_result, priority, severity, test_type, tags, automation_feasibility, manual_reason, automation_status,
+                                    requirement_refs, requires_review, review_reasons, destructive, status, source, version, approved_at, approved_by)
+         SELECT $1, n.s, 'TC_' || $2 || '_' || lpad(n.s::text, greatest(3, length(n.s::text)), '0'), $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14,
+                $15, $16, $17, $18, $19, $20, true, $21, $22, 'approved', 'ai', $23, $24, 'agent'
+           FROM (SELECT nextval('qa_test_case_seq')::int AS s) n
+         RETURNING case_key`,
+        [c.id, code, c.featureId, JSON.stringify(isObject(c.scenario) ? c.scenario : {}), c.scenarioType, c.module, c.title, c.description || '',
+          JSON.stringify(c.preconditions || []), JSON.stringify(c.testData || []), JSON.stringify(c.steps), c.expectedResult, c.priority, c.severity || null,
+          c.testType, JSON.stringify(c.tags || []), c.automationFeasibility, c.manualReason || '',
+          c.automationFeasibility === 'manual_required' ? 'manual_required' : c.automation ? c.automation.status : 'not_generated',
+          JSON.stringify(c.requirementRefs || []), JSON.stringify(review), Boolean(c.destructive), c.version, isoDate(c.approvedAt) || new Date().toISOString()]
+      );
+      const caseKey = rows[0].case_key;
+      keys.set(c.caseKey, caseKey);
+      if (c.automation) {
+        const testCase = { caseKey, title: c.title, version: c.version, feature: { featureKey: featureIds.get(c.featureId) }, requirementRefs: c.requirementRefs || [] };
+        await qaAutomationRepository.saveScript(client, {
+          testCaseId: c.id, testCaseVersion: c.version, status: c.automation.status, plan: c.automation.plan,
+          code: c.automation.status === 'validated' ? compilePlan(testCase, c.automation.plan.steps) : null,
+          mutating: c.automation.mutating, reason: '', validationErrors: c.automation.problems || [], pagesInspected: [],
+          model: null, promptVersion: 'ci-agent-import', usage: null,
+        });
+      }
+    }
+  });
+  return { keys, featureKeys, note: keys.size ? `; ${keys.size} agent test case(s) added to ${[...featureKeys.values()].join(', ')}` : '' };
+}
 
 /**
  * Imports a bundle produced by a CI runner (untrusted: checked field by field). Returns the local
@@ -1004,6 +1161,8 @@ export async function importBundle(bundle, files = new Map()) {
 
   const runMap = new Map();
   const resultMap = new Map();
+  // Fully automatic pipelines: keep the test cases the agent generated (new keys here; marked for review).
+  const adopted = isObject(bundle.generated) ? await importGeneratedCases(bundle.generated, p) : { keys: new Map(), featureKeys: new Map(), note: '' };
   const caseIds = bundle.runs.flatMap((x) => (Array.isArray(x.results) ? x.results.map((r) => r.testCaseId) : [])).filter((id) => UUID.test(id || ''));
   const known = await qaCiRepository.existingTestCaseIds([...new Set(caseIds)]);
   const runsDir = path.join(config.qaAgent.workDir, 'runs');
@@ -1038,12 +1197,13 @@ export async function importBundle(bundle, files = new Map()) {
       }
       rows.push({
         testCaseId: known.has(r.testCaseId) ? r.testCaseId : null,
-        caseKey: r.caseKey.slice(0, 40), title: text(r.title, 300) || r.caseKey, testCaseVersion: Number.isInteger(r.testCaseVersion) ? r.testCaseVersion : 1,
+        caseKey: (adopted.keys.get(r.caseKey) || r.caseKey).slice(0, 40), title: text(r.title, 300) || r.caseKey, testCaseVersion: Number.isInteger(r.testCaseVersion) ? r.testCaseVersion : 1,
         status: RESULT_STATUSES.includes(r.status) ? r.status : 'error', durationMs: Number.isInteger(r.durationMs) ? r.durationMs : 0,
         errorMessage: text(r.errorMessage, 8000), failedStep: Number.isInteger(r.failedStep) ? r.failedStep : null, failedStepTitle: text(r.failedStepTitle, 300),
         steps: Array.isArray(r.steps) ? r.steps.slice(0, 60) : [], artifacts, pageUrl: text(r.pageUrl, 500), pageTitle: text(r.pageTitle, 300),
         consoleErrors: Array.isArray(r.consoleErrors) ? r.consoleErrors.slice(0, 50) : [], failedRequests: Array.isArray(r.failedRequests) ? r.failedRequests.slice(0, 50) : [],
-        testCase: isObject(r.testCase) ? r.testCase : null, originalId: r.id,
+        testCase: isObject(r.testCase) ? { ...r.testCase, ...(adopted.featureKeys.has(r.testCase.featureKey) ? { featureKey: adopted.featureKeys.get(r.testCase.featureKey) } : {}) } : null,
+        originalId: r.id,
       });
     }
     await qaAutomationRepository.insertResults(local.id, rows);
@@ -1051,9 +1211,52 @@ export async function importBundle(bundle, files = new Map()) {
     for (const row of rows) resultMap.set(row.originalId, saved.find((s) => s.caseKey === row.caseKey)?.id);
   }
   const remap = (items) => (Array.isArray(items) ? items : []).filter(isObject).map((x) => ({ ...x, runId: runMap.get(x.runId) || null, resultId: resultMap.get(x.resultId) || null }));
-  const updated = await qaCiRepository.update(pipeline.id, { runIds: [...runMap.values()], failures: remap(p.failures), defects: remap(p.defects) });
-  await qaCiRepository.audit(pipeline.id, { actor: 'sync', action: 'imported', detail: `from ${text(p.ci?.runUrl, 200) || 'a CI bundle'}` });
-  log(`imported ${updated.pipelineKey} (${p.idempotencyKey}) with ${runMap.size} run(s).`);
+  const rekey = (x) => (adopted.keys.has(x.caseKey) ? { ...x, caseKey: adopted.keys.get(x.caseKey) } : x);
+  const defects = remap(p.defects).map(rekey);
+  // Bugs for product defects of a fully automatic pipeline: only when this backend is in fully automatic
+  // mode too (QA_AGENT_AUTONOMOUS). A bundle's own claim is not enough to create bugs here.
+  const autoCreate = p.selection?.autonomous?.enabled === true && config.qaAgent.autonomous;
+  let createdBugs = 0;
+  const localCaseOf = new Map();
+  for (const d of defects) {
+    if (!d.autoCreate) continue;
+    if (!autoCreate) {
+      d.note = 'Not created automatically: fully automatic mode is off on this backend (QA_AGENT_AUTONOMOUS=false).';
+      continue;
+    }
+    if (!d.runId || !d.resultId) {
+      d.note = 'Not created automatically: its test result was not imported.';
+      continue;
+    }
+    if (!localCaseOf.has(d.resultId)) localCaseOf.set(d.resultId, (await qaAutomationRepository.resultsOf(d.runId)).find((r) => r.id === d.resultId)?.testCaseId || null);
+    if (!localCaseOf.get(d.resultId)) {
+      d.note = `Not created automatically: test case ${d.caseKey} is not in this dashboard's database (only on the CI runner). Create the bug from the test run.`;
+      continue;
+    }
+    try {
+      const { defect, created } = await createDefect(d.runId, d.resultId, {}, { createdBy: 'agent' });
+      d.state = created ? 'created' : 'duplicate';
+      d.relatedBug = defect.captureId;
+      if (created) createdBugs += 1;
+    } catch (error) {
+      d.note = `Not created automatically: ${error.message}`.slice(0, 300);
+    }
+  }
+  // The selection names the agent's test cases by their runner keys: show the keys of this database.
+  let selection;
+  if (adopted.keys.size && isObject(pipeline.selection)) {
+    const list = (v) => (Array.isArray(v) ? v.map((x) => (isObject(x) ? rekey(x) : x)) : v);
+    const g = pipeline.selection.generated;
+    selection = {
+      ...pipeline.selection,
+      selected: list(pipeline.selection.selected),
+      leftOut: list(pipeline.selection.leftOut),
+      ...(isObject(g) ? { generated: { ...g, featureKey: adopted.featureKeys.get(g.featureKey) || g.featureKey, testCases: list(g.testCases) } } : {}),
+    };
+  }
+  const updated = await qaCiRepository.update(pipeline.id, { runIds: [...runMap.values()], failures: remap(p.failures).map(rekey), defects, selection });
+  await qaCiRepository.audit(pipeline.id, { actor: 'sync', action: 'imported', detail: `from ${text(p.ci?.runUrl, 200) || 'a CI bundle'}${adopted.note}${createdBugs ? `; ${createdBugs} bug(s) created by the agent` : ''}` });
+  log(`imported ${updated.pipelineKey} (${p.idempotencyKey}) with ${runMap.size} run(s)${adopted.keys.size ? `, ${adopted.keys.size} agent test case(s)` : ''}${createdBugs ? `, ${createdBugs} bug(s) created` : ''}.`);
   return { pipeline: updated, imported: true };
 }
 

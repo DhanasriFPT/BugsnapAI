@@ -971,6 +971,11 @@ Results:
 
 AI is optional: set the `GEMINI_API_KEY` secret and the `GEMINI_MODEL` variable to enable it. Without AI, the job runs the approved tests only.
 
+Pushes are **fully automatic** (`"autonomous": true` in `qa/quality-gates.json`) when AI is available.
+- The agent writes, approves and runs tests for the change, and runs data-changing tests in the runner's throwaway database.
+- The dashboard then keeps those tests, marked for review, and creates the bugs (if its `QA_AGENT_AUTONOMOUS` is on).
+- The gate then also rests on tests nobody reviewed. This is labelled everywhere; set it to `false` to gate on reviewed tests only.
+
 The workflow never deploys, pushes or commits.
 
 Setup, scopes, gates, security and limits: [docs/QA_AGENT.md, section 18](docs/QA_AGENT.md#18-cicd-pipeline).

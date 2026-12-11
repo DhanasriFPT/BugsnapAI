@@ -149,7 +149,11 @@ export function buildPipelineReport({ pipeline, runs = [], links = {}, generated
       newlyGenerated: (sel.generated?.testCases || []).length,
       reused: approvedInScope,
       approved: approvedInScope,
-      pendingApproval: (sel.pendingApproval || []).length + (sel.generated?.testCases || []).length,
+      pendingApproval: (sel.pendingApproval || []).length + (sel.generated?.testCases || []).filter((c) => c.status !== 'approved').length,
+      // Fully automatic mode: generated test cases the agent approved itself (nobody reviewed them).
+      agentApproved: (sel.generated?.testCases || []).filter((c) => c.status === 'approved').length,
+      agentApprovedRun: (sel.selected || []).filter((c) => c.agentApproved).length,
+      autonomous: { enabled: sel.autonomous?.enabled === true, reason: sel.autonomous?.reason || null },
       automated: automatedInScope,
       manual: manual.length,
       generation: sel.generated ? { status: sel.generated.status, message: sel.generated.message, featureKey: sel.generated.featureKey || null, source: 'ai' } : null,
@@ -270,6 +274,7 @@ function assessment(s, pipeline) {
   const risks = [];
   if (s.gate.status !== 'PASSED') risks.push(...s.gate.reasons);
   if (!s.changeImpact.modifiedFeatures.length && s.changeImpact.classification.primary !== 'documentation_only' && s.changeImpact.classification.primary !== 'test_only') risks.push('The change is not mapped to any tested feature.');
+  if (s.testCases.agentApprovedRun) risks.push(`Fully automatic mode: ${plural(s.testCases.agentApprovedRun, 'executed test')} ${s.testCases.agentApprovedRun === 1 ? 'was' : 'were'} generated and approved by the agent, not reviewed by a person.`);
   if (e.infrastructureErrors) risks.push(`${e.infrastructureErrors} infrastructure error(s): those results are unknown.`);
   if (pipeline.errorMessage) risks.push(pipeline.errorMessage);
   let recommendation;

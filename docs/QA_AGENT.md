@@ -639,6 +639,29 @@ and no result is invented. With `"enforce": true`, the step fails when the gate 
 database is discarded after the job; defects are created from the dashboard after the sync. A pull request is
 judged by the gate file on its **target** branch, so it cannot weaken its own gate.
 
+#### Fully automatic pushes (`policy.autonomous`)
+
+`"autonomous": true` (on in this repository's `qa/quality-gates.json`) makes CI as automatic as the local
+commit mode. It takes effect only on a CI runner (`QA_CI_RUNNER=true`) with AI available (the
+`GEMINI_API_KEY` secret), and never for a pull request from a fork. Otherwise the pipeline runs approved
+tests only and says why.
+
+On the runner:
+- The agent designs test cases for the change, even for a feature that already has approved tests.
+- It approves them itself (`approved_by = agent`) and automates up to 20.
+- It runs them with the approved tests, plus data-changing tests. These are safe there because the runner's database is thrown away after the job.
+- An AI failure (quota, timeout, invalid answer) marks the generate stage failed; the approved tests still run.
+- Product defects are marked "to be created by the agent on import".
+
+On the dashboard (*Sync from GitHub* or a bundle import):
+- The agent's test cases are added with **new keys** in its own database (status approved, source AI, `approved_by = agent`) and flagged *requires review*.
+- Their results, failures and defects use those keys.
+- BugSnap bugs are created for the marked defects only if the dashboard's own `QA_AGENT_AUTONOMOUS` is on. A bundle's claim alone never creates bugs. A defect that cannot be filed (for example, no screenshot) keeps a note saying why.
+
+**The cost:** on such a push the gate also rests on tests no person reviewed. This is stated in the report's
+risks, the job summary, the pull request comment and the pipeline page. Set `"autonomous": false` to gate
+on reviewed tests only.
+
 ### Outputs
 
 - **Artifact `qa-agent-results`** (14 days):
@@ -712,9 +735,9 @@ Database: migration `017_add_qa_ci_pipelines.sql` adds the `qa_ci_pipelines` tab
 - **`tests/unit/qaCi.spec.js`** (CI-U01–U19): events, change classification, scope, gates, catalog, JUnit, ZIP, totals, report and renderers.
 - **`tests/db/qaCi.spec.js`** (DB-CI-01–05): migration 017, constraints, idempotency and foreign keys.
 - **`tests/api/qaCi.spec.js`** (CI-A01–A04): endpoints, refusals, and a real test-only pipeline with every report format.
-- **`tests/ci/qaCiPipeline.spec.js`** (CI-E01–E09): the real `scripts/qa-ci.js` with simulated GitHub events, against a runner-mode backend (port 5130, real Playwright runs on its QA instance 5144/5145), the fake GitHub (5195), and a dashboard backend (5131/5179).
+- **`tests/ci/qaCiPipeline.spec.js`** (CI-E01–E10): the real `scripts/qa-ci.js` with simulated GitHub events, against a runner-mode backend (port 5130, real Playwright runs on its QA instance 5144/5145), the fake GitHub (5195), and a dashboard backend (5131/5179).
   - Revisions: real commits of this repository (`9882ff5` → `68bdc9d` for a pull request, `e2012fc` for a test-only push).
-  - Scenarios: catalog import; idempotency; a pull request whose controlled defect fails the gate, with a comment and every artifact; push de-duplication; a test-only push that passes; an unreachable agent (BLOCKED); cancellation; sync with the token kept away from storage; the dashboard pages.
+  - Scenarios: catalog import; idempotency; a pull request whose controlled defect fails the gate, with a comment and every artifact; push de-duplication; a test-only push that passes; an unreachable agent (BLOCKED); cancellation; sync with the token kept away from storage; the dashboard pages; a fully automatic push whose agent-written and data-changing tests run, imported with new keys and its bug created.
   - The spec needs the full git history and skips itself in a shallow clone.
 
 ### Limitations
@@ -722,7 +745,7 @@ Database: migration `017_add_qa_ci_pipelines.sql` adds the `qa_ci_pipelines` tab
 - **Notifications:** the GitHub job summary and pull request comment only. There is no Teams, Slack or email.
 - **Not yet run on GitHub:** the workflow has not run on GitHub Actions, because that needs the branch to be pushed. The e2e tests reproduce its steps locally with simulated events and a fake GitHub.
 - **Test trust comes from code review:** CI runs what `qa/catalog.json` contains, so protect `qa/` with CODEOWNERS.
-- **Drafts are not kept on the runner:** CI-generated drafts live in the report and `pending-test-cases.json` only, because the runner's database is discarded. Add them in the dashboard to keep them.
+- **Drafts are not kept on the runner:** when the pipeline is not fully automatic, CI-generated drafts live in the report and `pending-test-cases.json` only, because the runner's database is discarded. Add them in the dashboard to keep them. Fully automatic pipelines carry their test cases in the bundle, and the dashboard adds them.
 - **AI requirement inference reads the head commit's patch only.**
 - **Validation is limited:** "Validate generated locators" means step-plan validation plus Playwright's load check. Selectors are proven only by running them.
 - **One target:** pipelines test this repository on the runner's isolated QA instance. There is no remote or production environment, by design.

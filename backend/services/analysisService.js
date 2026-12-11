@@ -16,7 +16,7 @@ import { AppError, NotFoundError } from '../utils/errors.js';
 import { assessEvidence, buildEvidence } from '../ai/evidence.js';
 import { SYSTEM_INSTRUCTION, PROMPT_VERSION, buildUserPrompt } from '../ai/prompt.js';
 import { RESPONSE_SCHEMA, validateAiReport, AiOutputError } from '../ai/reportSchema.js';
-import { generateJson, AiProviderError } from '../ai/geminiClient.js';
+import { generateJson, AiProviderError, rateLimitMessage } from '../ai/geminiClient.js';
 
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 
@@ -39,7 +39,8 @@ const PROVIDER_ERRORS = {
 
 function toAnalysisError(error, captureId) {
   if (error instanceof AiProviderError) {
-    const [status, code, message] = PROVIDER_ERRORS[error.kind] || PROVIDER_ERRORS.unavailable;
+    const [status, code, fixed] = PROVIDER_ERRORS[error.kind] || PROVIDER_ERRORS.unavailable;
+    const message = error.kind === 'rate-limit' ? rateLimitMessage(error.retryAfterSeconds) : fixed;
     return new AppError(status, message, undefined, {
       code,
       logMessage: `AI analysis of capture ${captureId} failed: ${error.kind} (${error.message})`,

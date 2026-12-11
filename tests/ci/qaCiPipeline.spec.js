@@ -506,4 +506,72 @@ test.describe('QA Agent CI/CD pipeline (GitHub Actions simulation)', () => {
     await expect(page).toHaveURL(/\/qa-agent\/runs\//);
     await expect(page.getByRole('img').first()).toBeVisible();
   });
+
+  test('CI-E10: a fully automatic push runs the tests the agent wrote, and the dashboard keeps them and files the bugs', async ({ request }, testInfo) => {
+    test.skip(!prRun, 'Needs the catalog and the pull request pipeline of CI-E03.');
+    // qa/quality-gates.json switches "autonomous" on; the runner has AI (the fake Gemini) and is a CI runner.
+    const push = { ref: 'refs/heads/feature/fully-automatic', before: SHA.prBase, after: SHA.prHead, repository: { default_branch: 'main' }, head_commit: { message: 'feat(qa-agent): test each commit', author: { name: 'developer' } } };
+    const gh = await githubEnv(testInfo, 'push-auto', 'push', push, 1010);
+    const result = await runCli(['run', '--out', gh.dir], gh.env);
+    await testInfo.attach('cli-output', { body: result.output });
+    const report = JSON.parse(await fs.readFile(path.join(gh.dir, 'report.json'), 'utf8'));
+    const bundle = JSON.parse(await fs.readFile(path.join(gh.dir, 'bundle.json'), 'utf8'));
+    const s = report.sections;
+    const sel = bundle.pipeline.selection;
+    expect(sel.autonomous, JSON.stringify(sel.generated)).toMatchObject({ enabled: true });
+    expect(s.testCases.autonomous.enabled).toBe(true);
+
+    // The agent generated test cases, approved them itself and ran the automatable ones: labelled as unreviewed.
+    expect(sel.generated.status, sel.generated.message).toBe('generated');
+    expect(s.testCases.agentApproved).toBeGreaterThan(0);
+    expect(sel.generated.testCases.every((c) => c.status === 'approved' && c.approvedBy === 'agent')).toBe(true);
+    const agentRun = sel.selected.filter((c) => c.agentApproved);
+    expect(agentRun.length).toBe(s.testCases.agentApprovedRun);
+    expect(agentRun.length).toBeGreaterThan(0);
+    const results = Object.fromEntries(s.results.map((r) => [r.caseKey, r.status]));
+    for (const c of agentRun) expect(['PASSED', 'FAILED', 'SKIPPED', 'BLOCKED']).toContain(results[c.caseKey]);
+    expect(s.assessment.risks.join(' ')).toMatch(/generated and approved by the agent, not reviewed by a person/);
+    expect(await fs.readFile(gh.summary, 'utf8')).toContain('Fully automatic mode');
+    expect(await exists(path.join(gh.dir, 'pending-test-cases.json'))).toBe(false);
+
+    // Data-changing tests run too (the runner's database is thrown away): TC_QAMON_903 is no longer "Not run".
+    expect(results.TC_QAMON_903).not.toBe('NOT_RUN');
+    // The product defect found in TC_QAMON_902 is left for the dashboard to file (the runner's data is discarded).
+    const defect = bundle.pipeline.defects.find((d) => d.caseKey === 'TC_QAMON_902');
+    expect(defect).toMatchObject({ state: 'draft', autoCreate: true });
+    // The agent's own test cases travel with the results, as a catalog.
+    expect(bundle.generated.testCases.map((c) => c.caseKey).sort()).toEqual(sel.generated.testCases.map((c) => c.caseKey).sort());
+
+    // The dashboard imports it from GitHub: the agent's tests get keys of its own, marked for review, and the bug is created.
+    await github(request, '/__runs', { id: 1010, branch: 'feature/fully-automatic', artifact: { id: 11010, name: 'qa-agent-results', zipBase64: (await zipFolder(gh.dir)).toString('base64') } });
+    const sync = await (await request.post(`${CI_DASHBOARD_URL}/api/qa-agent/ci/sync`)).json();
+    expect(sync.imported, JSON.stringify(sync)).toHaveLength(1);
+    const list = await (await request.get(`${CI_DASHBOARD_URL}/api/qa-agent/ci/pipelines`)).json();
+    const imported = list.find((p) => p.idempotencyKey === `github:${FAKE_GITHUB_REPOSITORY}:1010:1`);
+    const pipeline = await (await request.get(`${CI_DASHBOARD_URL}/api/qa-agent/ci/pipelines/${imported.id}`)).json();
+    // TC_QAMON_902 comes from this spec's hand-made catalog, which only the runner has: no bug, and the reason.
+    expect(pipeline.defects.find((d) => d.caseKey === 'TC_QAMON_902')).toMatchObject({ state: 'draft', note: expect.stringContaining("not in this dashboard's database") });
+    // A defect found by one of the agent's own tests: the dashboard now has that test case, and files the bug.
+    const localKeysAll = pipeline.selection.generated.testCases.map((c) => c.caseKey);
+    const created = pipeline.defects.find((d) => localKeysAll.includes(d.caseKey));
+    expect(created, JSON.stringify(pipeline.defects)).toMatchObject({ state: 'created', autoCreate: true });
+    expect(created.relatedBug).toBeTruthy();
+    const bug = await request.get(`${CI_DASHBOARD_URL}/api/captures/${created.relatedBug}`);
+    expect(bug.status()).toBe(200);
+
+    const localKeys = pipeline.selection.generated.testCases.map((c) => c.caseKey);
+    expect(localKeys.length).toBe(sel.generated.testCases.length);
+    const cases = await (await request.get(`${CI_DASHBOARD_URL}/api/qa-agent/test-cases?status=approved`)).json();
+    const items = Array.isArray(cases) ? cases : cases.items || cases.testCases;
+    for (const key of localKeys) {
+      const c = items.find((x) => x.caseKey === key);
+      expect(c, key).toMatchObject({ approvedBy: 'agent', requiresReview: true, source: 'ai' });
+    }
+    const run = await (await request.get(`${CI_DASHBOARD_URL}/api/qa-agent/runs/${pipeline.runIds[0]}`)).json();
+    for (const c of agentRun.filter((x) => results[x.caseKey] !== 'NOT_RUN')) {
+      const local = run.results.find((r) => localKeys.includes(r.caseKey) && r.title === c.title);
+      expect(local, c.title).toBeTruthy();
+      expect(local.testCaseId).toBeTruthy();
+    }
+  });
 });

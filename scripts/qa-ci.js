@@ -194,6 +194,10 @@ function markdownSummary(pipeline, report, extra = {}) {
     if (s.gate.reasons?.length) lines.push('**Gate reasons:**', ...s.gate.reasons.map((r) => `- ${r}`), '');
     const failed = s.results.filter((r) => r.status === 'FAILED').slice(0, 10);
     if (failed.length) lines.push('**Failed tests:**', ...failed.map((r) => `- \`${r.caseKey}\` ${r.title}: ${r.actual.slice(0, 200)}`), '');
+    if (s.testCases.autonomous?.enabled) {
+      const defects = (pipeline.defects || []).filter((d) => d.autoCreate).length;
+      lines.push(`🤖 _Fully automatic mode: ${s.testCases.agentApproved} AI-generated test case(s) approved by the agent, ${s.testCases.agentApprovedRun} run (not reviewed by a person)${defects ? `; ${defects} bug(s) to be created when the dashboard imports this pipeline` : ''}._`, '');
+    }
     if (s.testCases.pendingApproval) lines.push(`_${s.testCases.pendingApproval} test case(s) wait for approval in the BugSnap dashboard; they did not run._`, '');
     lines.push(`**Release readiness:** ${s.assessment.recommendation}`, '');
   } else if (pipeline.errorMessage) {
@@ -231,7 +235,7 @@ async function download(base, outDir, pipeline) {
     }
   }
   await save('bundle.json', JSON.stringify(bundle, null, 2));
-  const drafts = bundle.pipeline.selection?.generated?.testCases || [];
+  const drafts = (bundle.pipeline.selection?.generated?.testCases || []).filter((c) => c.status !== 'approved');
   if (drafts.length) await save('pending-test-cases.json', JSON.stringify({ note: 'AI-generated DRAFT test cases: review and approve them in the BugSnap dashboard. They were not executed.', featureKey: bundle.pipeline.selection.generated.featureKey, testCases: drafts }, null, 2));
   return written;
 }

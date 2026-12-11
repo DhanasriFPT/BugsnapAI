@@ -37,6 +37,12 @@ export const DEFAULT_GATE_CONFIG = Object.freeze({
     defects: 'approval',
     developBranches: ['develop', 'development', 'dev'],
     mainBranches: ['main', 'master'],
+    // Fully automatic pipelines, like the local commit mode (QA_AGENT_AUTONOMOUS): the agent approves the
+    // test cases the AI generated for the change, automates and RUNS them with the approved tests, also
+    // runs data-changing tests (throw-away QA instance), and the dashboard that imports the pipeline
+    // creates BugSnap bugs for product defects. Only when AI is available; never for pull requests from
+    // forks. The gate then also rests on tests no person has reviewed (they are labelled everywhere).
+    autonomous: false,
   },
 });
 
@@ -68,6 +74,7 @@ export function parseGateConfig(raw) {
     },
     policy: {
       runDataChangingTests: (v) => typeof v === 'boolean',
+      autonomous: (v) => typeof v === 'boolean',
       skipExecutionFor: (v) => Array.isArray(v) && v.every((c) => ['documentation_only', 'test_only', 'configuration_change'].includes(c)),
       defects: (v) => DEFECT_POLICIES.includes(v),
       developBranches: (v) => Array.isArray(v) && v.length <= 10 && v.every((b) => typeof b === 'string' && BRANCH.test(b)),
