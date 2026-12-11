@@ -1,4 +1,5 @@
 import { Router } from 'express';
+import * as ci from '../controllers/qaCiController.js';
 import {
   triggerCommit,
   listCommitTriggers,
@@ -120,5 +121,22 @@ router.get('/settings', getAgentSettings);
 router.post('/commit-trigger', triggerCommit);
 router.get('/commit-triggers', listCommitTriggers);
 router.get('/commit-triggers/:id', getCommitTrigger);
+
+// CI/CD pipelines: started by the CI command (scripts/qa-ci.js) or a person; results, reports, catalog.
+router.get('/ci/dashboard', ci.getDashboard);
+router.get('/ci/settings', ci.getSettings);
+router.get('/ci/pipelines', ci.listPipelines);
+router.post('/ci/pipelines', ci.startPipeline);
+router.get('/ci/pipelines/:id', ci.getPipeline);
+router.post('/ci/pipelines/:id/cancel', ci.cancelPipeline);
+router.post('/ci/pipelines/:id/publication', ci.recordPublication);
+router.get('/ci/pipelines/:id/report', ci.getPipelineReport);
+router.get('/ci/pipelines/:id/report.:format', ci.exportPipelineReport);
+router.get('/ci/pipelines/:id/bundle', ci.getBundle);
+router.post('/ci/import', ci.importBundle);
+router.post('/ci/sync', ci.syncFromGithub);
+router.get('/ci/catalog', ci.exportCatalog);
+router.get('/ci/catalog/preview', ci.previewCatalog);
+router.post('/ci/catalog/import', ci.importCatalog);
 
 export default router;

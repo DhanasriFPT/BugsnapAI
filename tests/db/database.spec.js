@@ -44,7 +44,7 @@ test.describe('Database', () => {
       "SELECT table_name FROM information_schema.tables WHERE table_schema = 'public' ORDER BY table_name"
     );
     expect(tables.map((r) => r.table_name)).toEqual([
-      'capture_recordings', 'captures', 'flowpilot_submissions', 'jira_connections', 'jira_oauth_states', 'jira_submissions', 'qa_agent_jobs', 'qa_automation_scripts', 'qa_commit_triggers', 'qa_defects', 'qa_execution_results', 'qa_execution_runs', 'qa_failure_analyses', 'qa_features', 'qa_generation_runs', 'qa_test_cases', 'reports', 'schema_migrations',
+      'capture_recordings', 'captures', 'flowpilot_submissions', 'jira_connections', 'jira_oauth_states', 'jira_submissions', 'qa_agent_jobs', 'qa_automation_scripts', 'qa_ci_pipelines', 'qa_commit_triggers', 'qa_defects', 'qa_execution_results', 'qa_execution_runs', 'qa_failure_analyses', 'qa_features', 'qa_generation_runs', 'qa_test_cases', 'reports', 'schema_migrations',
     ]);
   });
 
@@ -193,8 +193,9 @@ test.describe('Database', () => {
     try {
       expect(job).toMatchObject({ status: 'running', currentStage: 'analyze', finishedAt: null });
       expect(job.jobKey).toMatch(new RegExp('^AGENT-[0-9]+$'));
-      // Other running jobs belong to tests running in parallel: leave them alone.
-      const { rows } = await backend.query("SELECT id FROM qa_agent_jobs WHERE status = 'running' AND id <> $1", [job.id]);
+      // Other jobs belong to tests running in parallel: leave them alone. Every existing job, whatever its
+      // status: a job waiting now may be running by the time interruptStale() looks.
+      const { rows } = await backend.query('SELECT id FROM qa_agent_jobs WHERE id <> $1', [job.id]);
       await repo.interruptStale(rows.map((r) => r.id));
       const stopped = await repo.find(job.id);
       expect(stopped.status).toBe('interrupted');

@@ -500,7 +500,7 @@ Things to know:
   as blocked.
 - **Polling, not push.** The monitor refreshes every 1.5 s.
 - **Commit triggers are local only.** The hook works for commits made on this computer while the backend runs.
-  Commits pushed from other machines, and CI, are not watched.
+  Pushed commits are tested by the CI/CD pipeline instead (section 18).
 - **Fully automatic mode trusts the AI.** Inferred requirements, agent approvals and agent-created bugs are not
   reviewed by anyone. They are labelled everywhere, but their quality with real Gemini has not been measured
   (the automated tests use the fake Gemini server).
@@ -535,3 +535,170 @@ Each step can also be done by hand: *Generate Test Cases*, *Automation*, *Test R
 
 **Tests:** `npx playwright test` runs everything. The QA suites start their own QA instances on ports
 5140–5143 with separate test databases; they never touch your data.
+
+## 18. CI/CD pipeline
+
+The QA Agent also runs in GitHub Actions, through `.github/workflows/qa-agent.yml`. The workflow is
+separate from any other CI workflow and never deploys, pushes or commits.
+
+### How it works
+
+Each job runs on a throw-away runner:
+
+1. It starts PostgreSQL 17 and BugSnap in **CI runner mode** (`QA_CI_RUNNER=true`).
+2. It imports the approved tests from `qa/catalog.json`.
+3. It runs `node scripts/qa-ci.js run`.
+
+`qa-ci.js` starts a pipeline on the existing QA Agent (`POST /api/qa-agent/ci/pipelines`), which answers
+with the **execution ID** (`CI-001`). It then follows the pipeline's 11 stages:
+
+| # | Stage | What happens |
+|---|---|---|
+| 1 | Detect changes | The diff to test, chosen in this order: merge base with the target branch (pull requests); the previous push, or the last common commit after a force push; the default branch (new branches); the first parent (merge commits); every file (the initial commit). In a shallow clone without history, the scope widens to the full regression and the reason is reported. Renames and deletions are listed. |
+| 2 | Analyse impact | Classifies the change into one or more of 10 categories, with the files behind each one: new feature, feature modification, bug fix, refactor, API, UI, database, configuration, documentation only, test only. A change is only called a "new feature" when a commit says so (`feat:`). Each catalog feature is mapped with a confidence: **high** (same file), **medium** (same API, page or module) or **low** (only through shared code, shown as *uncertain*). |
+| 3 | Trigger the agent | The pipeline is accepted and gets its execution ID. |
+| 4 | Generate test cases | Optional AI (see below). Writes **drafts** for a new or changed feature. Drafts are listed in the report and in `pending-test-cases.json`; they never run. |
+| 5 | Validate automation | Each selected test is compiled from its step plan, and Playwright must load it before anything runs. Failures are reported as BLOCKED. |
+| 6 | Execute | Real Playwright runs on the isolated QA instance, waiting while another run is in progress. If the environment fails before reporting any result, it retries once. |
+| 7 | Analyse failures | AI analysis for up to 10 failures. Otherwise, or if the AI fails, a rule-based analysis from BugSnap's signals (low confidence). Each analysis is labelled with its source. |
+| 8 | Prepare defects | One draft per product-defect failure. A defect already known (same failure signature) is marked as a duplicate. |
+| 9 | Report | The 11-section report, built from stored data only. |
+| 10 | Quality gate | PASSED, FAILED or BLOCKED, with the reason for each rule. |
+| 11 | Publish | Recorded by the CI command once it has uploaded the artifact and written the comment. |
+
+**Test scope, by trigger:**
+
+| Trigger | Scope |
+|---|---|
+| Push to a feature branch | **Impacted**: tests of high- and medium-confidence features, plus smoke tests (tag `smoke` or priority critical). |
+| Pull request opened or updated | **Pull request**: the impacted scope, plus `regression` tests of uncertain features. |
+| Merge into develop (`develop`, `development`, `dev`) | **Integration**: adds every `regression` test. |
+| Merge into main | **Release**: every runnable approved test. |
+| Nightly (02:17 UTC), manual | **Full**. A manual run can choose its scope. |
+
+Only **approved** test cases whose automation was validated for their current version run.
+
+**What never runs:**
+- Drafts.
+- Data-changing tests, unless `policy.runDataChangingTests` allows them.
+- Manual test cases.
+- Documentation-only and test-only changes (`policy.skipExecutionFor`).
+
+Every test that does not run is reported as NOT_RUN with its reason. Statuses: PASSED, FAILED, SKIPPED,
+BLOCKED, NOT_RUN, IN_PROGRESS.
+
+**No duplicate runs:**
+- A push to a branch with an open pull request on the same commit is skipped, because the pull request run tests it.
+- A pull request's newer push cancels its older run (workflow concurrency).
+- The same workflow run and attempt delivered twice follows the existing pipeline (idempotency key `github:<repo>:<run>:<attempt>`).
+
+### Setup
+
+1. **Merge the workflow file.** `.github/workflows/qa-agent.yml` uses pinned action SHAs, `fetch-depth: 0` and
+   these permissions: `contents: read`, `pull-requests: write` (the comment) and `actions: read` (the previous results).
+2. **Export the approved tests.** In the dashboard, go to *AI QA Agent → CI/CD Automation → CI/CD Settings →
+   Export catalog.json*. Commit the file as `qa/catalog.json` in a pull request.
+   - The export holds approved cases only, with their validated step plans and never compiled code.
+   - Cases that look like they contain a secret are left out.
+   - On import, the runner validates every plan again. A plan that fails validation is imported as *failed validation* and cannot run.
+3. **Review the gates.** Check `qa/quality-gates.json`, then consider a CODEOWNERS entry for `qa/`.
+4. **Optional AI.** Add the repository secret `GEMINI_API_KEY` and the variable `GEMINI_MODEL`. Without them,
+   pipelines run the approved tests and use rule-based failure analysis.
+5. **Optional dashboard sync.** In `backend/.env`, set `QA_CI_GITHUB_REPOSITORY` (`owner/name`) and
+   `QA_CI_GITHUB_TOKEN`: a fine-grained token with **read** access to Actions on this repository only. Then
+   use *CI/CD Settings → Sync from GitHub*. Each finished pipeline is imported once, as real runs with their
+   results, screenshots, analyses and defect drafts.
+
+### Quality gates (`qa/quality-gates.json`)
+
+| Rule | Default | Fails the gate when |
+|---|---|---|
+| `criticalSmokeTestsPass` | on | A smoke or critical test fails. |
+| `noConfirmedCriticalDefects` | on | A critical defect is confirmed (created or duplicate). Drafts are only reported. |
+| `requiredSuitesComplete` | on | A run did not finish. This makes the gate **BLOCKED**. |
+| `noInfrastructureErrors` | on | Playwright could not run a test. This makes the gate **BLOCKED**. |
+| `minExecutionCoverage` | 90 | Executed / total in scope is below the minimum. |
+| `minPassPercentage` | off | Passed / executed is below the minimum. |
+| `requireApprovedTestsForCodeChanges` | off | A code change has no approved test. |
+
+If the agent cannot be reached, the pipeline fails, or the configuration is invalid, the gate is **BLOCKED**
+and no result is invented. With `"enforce": true`, the step fails when the gate is FAILED or BLOCKED.
+
+`policy.defects` is `draft`, `approval` (default) or `create`. A CI runner never uses `create`, because its
+database is discarded after the job; defects are created from the dashboard after the sync. A pull request is
+judged by the gate file on its **target** branch, so it cannot weaken its own gate.
+
+### Outputs
+
+- **Artifact `qa-agent-results`** (14 days):
+  - Reports: `report.html` (self-contained, no scripts), `report.pdf`, `report.xlsx`, `report.json`.
+  - `junit.xml`: one suite per feature. Failed and timed-out tests become `<failure>`; infrastructure errors become `<error>`; skipped and not-run tests become `<skipped>` with the reason.
+  - `bundle.json`: what the dashboard imports.
+  - Evidence: screenshots and traces of failures, under `artifacts/`.
+  - `pending-test-cases.json`, `summary.md` and the backend log.
+- **Job summary** and **one pull request comment**. The comment is found again by a hidden marker and updated on the next run.
+- **Dashboard:** *AI QA Agent → CI/CD Automation*.
+  - *Pipeline Overview*: metrics, trend, recent commits and detected features.
+  - *Pipeline History*.
+  - *Quality Gates*.
+  - *CI/CD Settings*: catalog export and Sync from GitHub.
+  - Each pipeline's page: agent stages, change impact, generated test cases, automation results, failure analysis, defect reports, gate, readiness, and downloads in five formats.
+
+### Security
+
+- Repository content, commit messages, pull request text and test data are untrusted input. They reach the AI only through the existing redaction and prompt boundaries, and no AI answer is executed: plans are validated, then compiled by BugSnap.
+- Pull requests from forks never use the AI. GitHub gives them no secrets and a read-only token, so the comment is skipped and the reason recorded.
+- The backend and the generated tests never receive `GITHUB_TOKEN`; only the reporting step does. The dashboard sends its token only to the GitHub API host, never to artifact storage.
+- Uploaded bundles and artifacts are checked field by field. Links must be https, dates are checked, and zip entries are limited in number and size, with unsafe names refused.
+- The QA instance uses its own throw-away database (its name must contain `_qa_run`). Pipelines run one at a time, with a time limit (`QA_CI_PIPELINE_TIMEOUT_MS`, 45 min). Cancelling stops the active run, and nothing is reported as passed.
+- Every pipeline keeps an audit log of who did what and when.
+
+### Settings (`backend/.env`)
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `QA_CI_ENABLED` | `true` | Accept pipelines. |
+| `QA_CI_RUNNER` | `false` | CI runner mode (catalog import into an empty database). Only the workflow sets it. |
+| `QA_CI_AI` | `true` | Allow AI in pipelines (also needs a Gemini key and model). |
+| `QA_CI_PIPELINE_TIMEOUT_MS` | `2700000` | Time limit of one pipeline. |
+| `QA_CI_GATES_FILE` · `QA_CI_CATALOG_FILE` | `qa/quality-gates.json` · `qa/catalog.json` | Files in the repository. |
+| `QA_CI_GITHUB_REPOSITORY` · `QA_CI_GITHUB_TOKEN` · `QA_CI_GITHUB_WORKFLOW` · `QA_CI_GITHUB_API_URL` | empty · empty · `qa-agent.yml` · `https://api.github.com` | Sync from GitHub. |
+
+**Locally:** `npm run qa:ci -- --head <commit> --base <commit> --mode pull_request --api http://localhost:5000`
+runs a pipeline against your backend and writes `qa-agent-results/` (git-ignored). Locally there is no catalog
+import: the pipeline runs your dashboard's approved tests.
+
+**API:**
+
+| Endpoint | Purpose |
+|---|---|
+| `POST /api/qa-agent/ci/pipelines` · `GET …/pipelines` · `GET …/pipelines/:id` · `POST …/:id/cancel` | Start (202, or 200 `duplicate`), list, read, cancel. |
+| `GET …/pipelines/:id/report` · `…/report.{html,pdf,xlsx,json,junit}` · `…/bundle` | Report, downloads, bundle. |
+| `POST …/pipelines/:id/publication` | Recorded by the CI command. |
+| `GET /api/qa-agent/ci/dashboard` · `…/settings` | Dashboard data, settings (no secrets). |
+| `GET /api/qa-agent/ci/catalog` · `…/catalog/preview` · `POST …/catalog/import` | Export, preview, import (runner only). |
+| `POST /api/qa-agent/ci/import` · `POST /api/qa-agent/ci/sync` | Import a bundle, sync from GitHub. |
+
+Database: migration `017_add_qa_ci_pipelines.sql` adds the `qa_ci_pipelines` table, plus
+`qa_execution_runs.ci_pipeline_id` and `origin` (`local` or `ci_import`). It only adds; existing rows keep
+`origin = 'local'`.
+
+### Tests
+
+- **`tests/unit/qaCi.spec.js`** (CI-U01–U19): events, change classification, scope, gates, catalog, JUnit, ZIP, totals, report and renderers.
+- **`tests/db/qaCi.spec.js`** (DB-CI-01–05): migration 017, constraints, idempotency and foreign keys.
+- **`tests/api/qaCi.spec.js`** (CI-A01–A04): endpoints, refusals, and a real test-only pipeline with every report format.
+- **`tests/ci/qaCiPipeline.spec.js`** (CI-E01–E09): the real `scripts/qa-ci.js` with simulated GitHub events, against a runner-mode backend (port 5130, real Playwright runs on its QA instance 5144/5145), the fake GitHub (5195), and a dashboard backend (5131/5179).
+  - Revisions: real commits of this repository (`9882ff5` → `68bdc9d` for a pull request, `e2012fc` for a test-only push).
+  - Scenarios: catalog import; idempotency; a pull request whose controlled defect fails the gate, with a comment and every artifact; push de-duplication; a test-only push that passes; an unreachable agent (BLOCKED); cancellation; sync with the token kept away from storage; the dashboard pages.
+  - The spec needs the full git history and skips itself in a shallow clone.
+
+### Limitations
+
+- **Notifications:** the GitHub job summary and pull request comment only. There is no Teams, Slack or email.
+- **Not yet run on GitHub:** the workflow has not run on GitHub Actions, because that needs the branch to be pushed. The e2e tests reproduce its steps locally with simulated events and a fake GitHub.
+- **Test trust comes from code review:** CI runs what `qa/catalog.json` contains, so protect `qa/` with CODEOWNERS.
+- **Drafts are not kept on the runner:** CI-generated drafts live in the report and `pending-test-cases.json` only, because the runner's database is discarded. Add them in the dashboard to keep them.
+- **AI requirement inference reads the head commit's patch only.**
+- **Validation is limited:** "Validate generated locators" means step-plan validation plus Playwright's load check. Selectors are proven only by running them.
+- **One target:** pipelines test this repository on the runner's isolated QA instance. There is no remote or production environment, by design.

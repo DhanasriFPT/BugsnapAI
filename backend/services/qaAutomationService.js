@@ -112,7 +112,7 @@ async function inspectPages(paths) {
 }
 
 /** Checks that Playwright can load each compiled file. @returns {Map<caseKey, string>} errors */
-async function checkCompiled(files) {
+export async function checkCompiled(files) {
   const errors = new Map();
   const dir = path.join(config.qaAgent.workDir, 'validate', crypto.randomUUID());
   const options = { baseUrl: 'http://localhost:9', workers: 1, testTimeoutMs: 1000 };

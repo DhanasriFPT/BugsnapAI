@@ -22,7 +22,18 @@ const ROOT = path.dirname(fileURLToPath(import.meta.url));
 //   5197  fake FlowPilot     fake FlowPilot / FDETracker API (tests/mocks/fakeFlowPilotServer.js)
 //   5112  FlowPilot backend  DB bugsnap_ai_flowpilot_test, connected to the fake FlowPilot ← tests/flowpilot only
 //   5177  FlowPilot dashboard React app wired to the 5112 backend
+//   5195  fake GitHub        fake GitHub REST API + artifact storage (tests/mocks/fakeGithubServer.js)
+//   5130  CI runner backend  DB bugsnap_ai_ci_test, QA_CI_RUNNER=true: like the backend a GitHub
+//                            Actions job starts (empty database, catalog import) ← tests/ci only
+//   5131  CI dashboard       DB bugsnap_ai_ci_dashboard_test: imports the runner's results from the
+//                            fake GitHub ("Sync from GitHub") ← tests/ci only
+//   5179  CI dashboard app   React app wired to the 5131 backend
 export const TEST_BACKEND_URL = 'http://localhost:5100';
+export const CI_RUNNER_URL = 'http://localhost:5130';
+export const CI_DASHBOARD_URL = 'http://localhost:5131';
+export const CI_FRONTEND_URL = 'http://localhost:5179';
+export const FAKE_GITHUB_URL = 'http://localhost:5195';
+export const FAKE_GITHUB_REPOSITORY = 'bugsnap-tests/bugsnap-ai';
 export const FLOWPILOT_BACKEND_URL = 'http://localhost:5112';
 export const FLOWPILOT_FRONTEND_URL = 'http://localhost:5177';
 export const FAKE_FLOWPILOT_URL = 'http://localhost:5197';
@@ -68,6 +79,11 @@ const fakeGeminiEnv = {
   FLOWPILOT_API_URL: 'http://localhost:5999',
   // AI QA Agent phase 3: test backends never start a QA instance unless their own settings say so.
   QA_AGENT_EXECUTION_DISABLED: 'true',
+  // CI/CD: never a real GitHub repository or token from backend/.env.
+  QA_CI_RUNNER: 'false',
+  QA_CI_GITHUB_REPOSITORY: '',
+  QA_CI_GITHUB_TOKEN: '',
+  QA_CI_GITHUB_API_URL: '',
 };
 
 // AI QA Agent phase 3: each test backend that runs generated tests gets its own QA instance
@@ -120,6 +136,32 @@ export const JIRA_TEST_ENV = {
   JIRA_SEVERITY_PRIORITY_MAP: 'critical:Highest,high:High,medium:Medium,low:Low',
   // Short, so the "Jira did not answer" tests are fast.
   JIRA_TIMEOUT_MS: '2000',
+};
+
+// CI/CD tests: a backend like the one a GitHub Actions job starts (runner mode, its own QA instance)...
+export const CI_RUNNER_ENV = {
+  ...fakeGeminiEnv,
+  PORT: '5130',
+  DB_NAME: 'bugsnap_ai_ci_test',
+  ...qaInstanceEnv(5144, 5145, 'bugsnap_ai_qa_run_ci_test', 'qa-agent-ci'),
+  QA_AGENT_AUTONOMOUS: 'false',
+  QA_CI_RUNNER: 'true',
+  UPLOADS_DIR: path.join(TEST_STORAGE_DIR, 'ci-runner', 'uploads'),
+  CORS_ORIGINS: '',
+};
+// ...and a dashboard backend that imports its results from the fake GitHub. The token below is a
+// TEST-ONLY value that only the fake GitHub accepts.
+export const CI_DASHBOARD_ENV = {
+  ...fakeGeminiEnv,
+  PORT: '5131',
+  DB_NAME: 'bugsnap_ai_ci_dashboard_test',
+  QA_AGENT_WORK_DIR: path.join(TEST_STORAGE_DIR, 'qa-agent-ci-dashboard'),
+  UPLOADS_DIR: path.join(TEST_STORAGE_DIR, 'ci-dashboard', 'uploads'),
+  CORS_ORIGINS: CI_FRONTEND_URL,
+  FRONTEND_URL: CI_FRONTEND_URL,
+  QA_CI_GITHUB_REPOSITORY: FAKE_GITHUB_REPOSITORY,
+  QA_CI_GITHUB_TOKEN: 'fake-github-token-for-tests',
+  QA_CI_GITHUB_API_URL: FAKE_GITHUB_URL,
 };
 
 // Migrate, empty the test database, then start the API.
@@ -186,6 +228,16 @@ export default defineConfig({
       fullyParallel: false,
       workers: 1,
       use: { ...devices['Desktop Chrome'], baseURL: FLOWPILOT_FRONTEND_URL },
+    },
+    {
+      // AI QA Agent CI/CD: the real CI command (scripts/qa-ci.js) against a runner-mode backend, real
+      // Playwright runs, the fake GitHub, and the dashboard that imports the results.
+      // One worker: one pipeline at a time on one QA instance, and the tests build on each other.
+      name: 'ci',
+      testDir: './tests/ci',
+      fullyParallel: false,
+      workers: 1,
+      use: { ...devices['Desktop Chrome'], baseURL: CI_FRONTEND_URL },
     },
   ],
 
@@ -284,6 +336,33 @@ export default defineConfig({
       reuseExistingServer: false,
       timeout: 60_000,
       env: { VITE_API_BASE_URL: FLOWPILOT_BACKEND_URL },
+    },
+    {
+      command: 'node tests/mocks/fakeGithubServer.js',
+      url: `${FAKE_GITHUB_URL}/__state`,
+      reuseExistingServer: false,
+      timeout: 30_000,
+    },
+    {
+      command: startTestBackend,
+      url: `${CI_RUNNER_URL}/api/health`,
+      reuseExistingServer: false,
+      timeout: 90_000,
+      env: CI_RUNNER_ENV,
+    },
+    {
+      command: startTestBackend,
+      url: `${CI_DASHBOARD_URL}/api/health`,
+      reuseExistingServer: false,
+      timeout: 90_000,
+      env: CI_DASHBOARD_ENV,
+    },
+    {
+      command: 'npm --prefix frontend run dev -- --port 5179',
+      url: CI_FRONTEND_URL,
+      reuseExistingServer: false,
+      timeout: 60_000,
+      env: { VITE_API_BASE_URL: CI_DASHBOARD_URL },
     },
     {
       command: 'node scripts/serve-test-pages.js',

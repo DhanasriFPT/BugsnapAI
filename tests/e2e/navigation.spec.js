@@ -30,6 +30,7 @@ const ITEMS = [
   { label: 'Execution History', path: '/qa-agent/history', heading: 'Execution History' },
   { label: 'Live Execution Monitor', path: '/qa-agent/monitor', heading: 'Live Execution Monitor' },
   { label: 'Defect Analysis', path: '/qa-agent/defects', heading: 'Defect Analysis' },
+  { label: 'CI/CD Automation', path: '/qa-agent/ci', heading: 'CI/CD Automation' },
   { label: 'Agent Settings', path: '/qa-agent/settings', heading: 'Agent Settings' },
   { label: 'Settings', path: '/settings', heading: 'Settings' },
   { label: 'Help', path: '/help', heading: 'Help' },
@@ -83,7 +84,7 @@ async function expectActive(page, label) {
 }
 
 test.describe('Sidebar navigation', () => {
-  test('N-01: exactly sixteen items (Dashboard, All Bugs, Approved Reports, the eleven AI QA Agent pages, Settings, Help), no placeholders', async ({ page }) => {
+  test('N-01: exactly seventeen items (Dashboard, All Bugs, Approved Reports, the twelve AI QA Agent pages, Settings, Help), no placeholders', async ({ page }) => {
     await serveFixedCaptures(page);
     await page.goto(app('/'));
 

@@ -41,3 +41,6 @@ backend/uploads/
 
 # AI QA Agent work folder (QA instance build, generated tests, run artifacts)
 backend/.qa-agent/
+
+# AI QA Agent CI/CD: reports written by scripts/qa-ci.js (uploaded as the "qa-agent-results" artifact)
+qa-agent-results/

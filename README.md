@@ -120,12 +120,16 @@ BugsnapAI/
 │   ├── e2e/                    Browser tests (popup, capture flow, dashboard, Screens 5-8, and
 │   │                             workflow.spec.js: the complete capture → export workflow)
 │   ├── jira/                   Jira tests (hidden edition): oauth.spec.js, issues.spec.js, ui.spec.js
-│   └── flowpilot/              FlowPilot tests: api.spec.js (API), ui.spec.js (Settings, Create FlowPilot Bug on the bug page)
+│   ├── flowpilot/              FlowPilot tests: api.spec.js (API), ui.spec.js (Settings, Create FlowPilot Bug on the bug page)
+│   └── ci/                     QA Agent CI/CD: the real scripts/qa-ci.js with simulated GitHub events (fake GitHub)
 │
 ├── test-pages/                 Controlled pages for testing (served on port 5500)
 │   ├── index.html                Page with no errors
 │   └── js-error-page.html        Page that deliberately throws JavaScript errors
-├── scripts/                    generate-icons.js, serve-test-pages.js, test-summary.js
+├── scripts/                    generate-icons.js, serve-test-pages.js, test-summary.js,
+│                                 qa-ci.js (QA Agent CI/CD command, run by the workflow)
+├── qa/                         quality-gates.json and catalog.json (approved tests) read by QA Agent CI
+├── .github/workflows/          qa-agent.yml: the QA Agent CI/CD pipeline (GitHub Actions)
 ├── playwright.config.js
 └── package.json                Root scripts + Playwright dependency
 ```
@@ -937,6 +941,31 @@ quota has `status: "waiting"` and `waitingFor.reason: "ai_quota"` with `resumeAt
 | `GET /api/qa-agent/commit-triggers` | `{ enabled, triggers }`, the last 50, newest first: status, message, the commit's feature, `matchedFeatures` (with reasons), `testCases` run, `leftOut` (with reasons), `run`, `agentJob` (`{ id, jobKey, status, waitingFor }` or null) and `agentNote` |
 | `GET /api/qa-agent/commit-triggers/:id` | One trigger; `run` includes its totals |
 
+#### CI/CD pipeline (GitHub Actions)
+
+`.github/workflows/qa-agent.yml` runs the QA Agent on GitHub Actions for:
+- pushes
+- pull requests
+- merges to develop or main
+- a nightly run
+- manual runs
+
+Each job:
+1. Starts BugSnap on the runner and imports the approved tests that you exported from the dashboard and committed as `qa/catalog.json`.
+2. Detects and classifies the change, maps it to features and runs the right scope with real Playwright runs.
+3. Analyses failures, prepares defect drafts and evaluates the quality gate in `qa/quality-gates.json`.
+
+Results:
+- The `qa-agent-results` artifact: HTML, PDF, Excel and JSON reports, JUnit XML, screenshots and traces.
+- The job summary and one pull request comment.
+- *AI QA Agent → CI/CD Automation* in the dashboard, which imports finished pipelines with *Sync from GitHub*.
+
+AI is optional: set the `GEMINI_API_KEY` secret and the `GEMINI_MODEL` variable to enable it. Without AI, the job runs the approved tests only.
+
+The workflow never deploys, pushes or commits.
+
+Setup, scopes, gates, security and limits: [docs/QA_AGENT.md, section 18](docs/QA_AGENT.md#18-cicd-pipeline).
+
 ### Jira integration (Milestone 9, first edition — hidden)
 
 > The Atlassian Jira Cloud screens are hidden in the dashboard since the FlowPilot integration
@@ -1291,6 +1320,10 @@ real data. **The local PostgreSQL server must be running** (`npm run db:start`).
 | 5112 | Backend with a test-only FlowPilot account, pointed at 5197 | `bugsnap_ai_flowpilot_test` | FlowPilot tests only (`tests/flowpilot`) |
 | 5177 | Dashboard, connected to 5112 | | FlowPilot browser tests |
 | 5113-5114 | Backends started by the FlowPilot log test (F-40): one normal, one with FlowPilot unreachable | `bugsnap_ai_flowpilot_test` | Checks no secret is logged, and the "cannot be reached" message |
+| 5195 | Fake GitHub REST API + artifact storage (`tests/mocks/fakeGithubServer.js`) | | QA Agent CI/CD tests. **No real GitHub repository or token is used** |
+| 5130 | Backend in CI runner mode (`QA_CI_RUNNER=true`), with its QA instance on 5144/5145 | `bugsnap_ai_ci_test` (+ `bugsnap_ai_qa_run_ci_test`) | CI/CD tests only (`tests/ci`): catalog import and real pipelines |
+| 5131 | Backend that syncs from the fake GitHub (test-only token) | `bugsnap_ai_ci_dashboard_test` | CI/CD tests: import and dashboard |
+| 5179 | Dashboard, connected to 5131 | | CI/CD Automation browser test |
 
 The FlowPilot tests share one FlowPilot session, so the `flowpilot` project runs with **one worker**.
 The other test backends run with FlowPilot settings empty, so tests never reach a real FlowPilot even

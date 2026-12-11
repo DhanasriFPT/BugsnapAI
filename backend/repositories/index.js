@@ -11,6 +11,7 @@ import { postgresQaTestCaseRepository } from './postgresQaTestCaseRepository.js'
 import { postgresQaAutomationRepository } from './postgresQaAutomationRepository.js';
 import { postgresQaAgentJobRepository } from './postgresQaAgentJobRepository.js';
 import { postgresQaCommitTriggerRepository } from './postgresQaCommitTriggerRepository.js';
+import { postgresQaCiRepository } from './postgresQaCiRepository.js';
 import { createFileScreenshotStore } from './fileScreenshotStore.js';
 import { postgresRecordingRepository } from './postgresRecordingRepository.js';
 import { createFileRecordingStore } from './fileRecordingStore.js';
@@ -24,6 +25,7 @@ export const qaTestCaseRepository = postgresQaTestCaseRepository;
 export const qaAutomationRepository = postgresQaAutomationRepository;
 export const qaAgentJobRepository = postgresQaAgentJobRepository;
 export const qaCommitTriggerRepository = postgresQaCommitTriggerRepository;
+export const qaCiRepository = postgresQaCiRepository;
 
 export const screenshotStore = createFileScreenshotStore(
   path.join(config.storage.uploadsDir, 'screenshots')

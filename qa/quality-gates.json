@@ -1,0 +1,23 @@
+{
+  "$comment": "BugSnap AI QA Agent quality gates (see docs/QA_AGENT.md, 'CI/CD pipeline'). Pull requests are judged by the version of this file on their TARGET branch, so a pull request cannot weaken its own gate. Change it through a reviewed pull request.",
+  "version": 1,
+  "enforce": true,
+  "rules": {
+    "$comment": "minExecutionCoverage / minPassPercentage: a percentage, or null to switch the rule off.",
+    "criticalSmokeTestsPass": true,
+    "noConfirmedCriticalDefects": true,
+    "requiredSuitesComplete": true,
+    "noInfrastructureErrors": true,
+    "minExecutionCoverage": 90,
+    "minPassPercentage": null,
+    "requireApprovedTestsForCodeChanges": false
+  },
+  "policy": {
+    "$comment": "defects: draft | approval | create ('create' is used only by a backend that keeps its data, never on a CI runner).",
+    "runDataChangingTests": false,
+    "skipExecutionFor": ["documentation_only", "test_only"],
+    "defects": "approval",
+    "developBranches": ["develop", "development", "dev"],
+    "mainBranches": ["main", "master"]
+  }
+}

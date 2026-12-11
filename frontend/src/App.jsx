@@ -22,6 +22,8 @@ import QaHistoryPage from './pages/qa/QaHistoryPage.jsx';
 import QaMonitorPage from './pages/qa/QaMonitorPage.jsx';
 import QaDefectsPage from './pages/qa/QaDefectsPage.jsx';
 import QaSettingsPage from './pages/qa/QaSettingsPage.jsx';
+import QaCiPage from './pages/qa/QaCiPage.jsx';
+import QaCiPipelinePage from './pages/qa/QaCiPipelinePage.jsx';
 import { JIRA_ENABLED } from './constants/features.js';
 
 // Former Bug details tabs → section of the one-page Bug details.
@@ -79,6 +81,8 @@ function App() {
         <Route path="/qa-agent/history" element={<QaHistoryPage key="history" mode="history" />} />
         <Route path="/qa-agent/monitor" element={<QaMonitorPage />} />
         <Route path="/qa-agent/defects" element={<QaDefectsPage />} />
+        <Route path="/qa-agent/ci" element={<QaCiPage />} />
+        <Route path="/qa-agent/ci/:id" element={<QaCiPipelinePage />} />
         <Route path="/qa-agent/settings" element={<QaSettingsPage />} />
         <Route path="/settings" element={<SettingsPage />} />
         <Route path="/help" element={<HelpPage />} />

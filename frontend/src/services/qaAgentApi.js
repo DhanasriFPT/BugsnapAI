@@ -283,3 +283,47 @@ export function fetchQaSettings(signal) {
 export function fetchQaCommitTriggers(signal) {
   return request('/api/qa-agent/commit-triggers', { signal });
 }
+
+// ---- CI/CD pipelines (GitHub Actions; docs/QA_AGENT.md, "CI/CD pipeline") ----
+
+/** Metrics, trend, recent commits, detected features and the CI settings. */
+export function fetchQaCiDashboard(signal) {
+  return request('/api/qa-agent/ci/dashboard', { signal });
+}
+
+/** Pipelines, newest first (summaries). */
+export function fetchQaCiPipelines(branch, signal) {
+  const query = branch ? `?branch=${encodeURIComponent(branch)}` : '';
+  return request(`/api/qa-agent/ci/pipelines${query}`, { signal });
+}
+
+export function fetchQaCiPipeline(id, signal) {
+  return request(`/api/qa-agent/ci/pipelines/${encodeURIComponent(id)}`, { signal });
+}
+
+export function fetchQaCiPipelineReport(id, signal) {
+  return request(`/api/qa-agent/ci/pipelines/${encodeURIComponent(id)}/report`, { signal });
+}
+
+export function cancelQaCiPipeline(id) {
+  return request(`/api/qa-agent/ci/pipelines/${encodeURIComponent(id)}/cancel`, { method: 'POST' });
+}
+
+/** @param {'html' | 'pdf' | 'xlsx' | 'json' | 'junit'} format */
+export function downloadQaCiReport(id, format) {
+  return downloadFile(`/api/qa-agent/ci/pipelines/${encodeURIComponent(id)}/report.${format}`, `qa-pipeline-report.${format === 'junit' ? 'xml' : format}`);
+}
+
+/** The approved tests as qa/catalog.json, to commit to the repository. */
+export function downloadQaCiCatalog() {
+  return downloadFile('/api/qa-agent/ci/catalog', 'catalog.json');
+}
+
+export function fetchQaCiCatalogPreview(signal) {
+  return request('/api/qa-agent/ci/catalog/preview', { signal });
+}
+
+/** Imports finished pipelines from GitHub Actions artifacts. { checked, imported, skipped, errors } */
+export function syncQaCiFromGithub() {
+  return request('/api/qa-agent/ci/sync', { method: 'POST' });
+}

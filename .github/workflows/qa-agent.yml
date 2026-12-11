@@ -1,0 +1,151 @@
+# BugSnap AI QA Agent: the intelligent CI/CD pipeline (docs/QA_AGENT.md, "CI/CD pipeline").
+#
+# For each event it starts BugSnap (backend + PostgreSQL) on the runner, imports the approved tests
+# from qa/catalog.json, and asks the existing QA Agent to run the pipeline: detect and classify the
+# change, map it to features, optionally draft new test cases with AI (drafts only, never run),
+# validate and run the approved automated tests with Playwright on the isolated QA instance, analyse
+# failures, prepare defect drafts, build the reports and evaluate the quality gate (qa/quality-gates.json).
+#
+# Outputs: the "qa-agent-results" artifact (HTML/PDF/Excel/JSON reports, JUnit XML, screenshots,
+# traces, the bundle the dashboard imports), the job summary and one pull request comment.
+# The step fails when the enforced gate is FAILED or BLOCKED.
+#
+# Safety:
+#   - Read-only checkout without stored credentials. No deployment, no push and no commit.
+#   - The backend and the generated tests never see GITHUB_TOKEN; only the reporting step uses it.
+#   - The AI is used only when the GEMINI_API_KEY secret is set. GitHub gives pull requests from forks
+#     no secrets, and the agent never uses AI for them anyway.
+#   - Everything runs on a throw-away runner and database.
+name: QA Agent
+
+on:
+  push:
+    # Every branch; tag pushes are not tested.
+    branches: ['**']
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+  workflow_dispatch:
+    inputs:
+      scope:
+        description: 'Test scope'
+        type: choice
+        default: full
+        options: [full, release, integration, pull_request, impacted]
+  schedule:
+    # Nightly full regression of the default branch (02:17 UTC).
+    - cron: '17 2 * * *'
+
+permissions:
+  contents: read
+
+# One pipeline per pull request or branch: a newer push to a pull request cancels the older run;
+# pushes to other branches, the nightly run and manual runs queue instead (nothing half-tested is reported).
+concurrency:
+  group: qa-agent-${{ github.event.pull_request.number && format('pr-{0}', github.event.pull_request.number) || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  qa-agent:
+    name: 'QA Agent: test the change'
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    # Draft pull requests are tested when they are marked ready for review.
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
+    permissions:
+      contents: read
+      pull-requests: write   # the one QA Agent comment on the pull request
+      actions: read          # the previous pipeline's results (its artifact), for the regression comparison
+    services:
+      postgres:
+        image: postgres:17@sha256:97fb53376be3e4fb1a8a61421daa69dcc3bf2fa39bda3259f5245f9a455af1a9 # postgres:17
+        env:
+          POSTGRES_USER: bugsnap
+          POSTGRES_DB: bugsnap_ai_ci
+          # Throw-away database in a container that exists only for this job: no password is stored or needed.
+          POSTGRES_HOST_AUTH_METHOD: trust
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U bugsnap"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      DB_HOST: localhost
+      DB_PORT: '5432'
+      DB_USER: bugsnap
+      DB_NAME: bugsnap_ai_ci
+      BUGSNAP_QA_URL: http://localhost:5000
+    steps:
+      - name: Checkout (full history, for change detection)
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # Pull requests: the head commit itself, so the commit tested is the commit reported.
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Set up Node.js
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: '**/package-lock.json'
+
+      - name: Install dependencies
+        run: |
+          npm ci
+          npm ci --prefix backend
+          npm ci --prefix frontend
+
+      - name: Install Playwright Chromium
+        run: npx playwright install --with-deps chromium
+
+      - name: Prepare the databases
+        run: |
+          # The QA instance's own throw-away database (its name must contain "_qa_run").
+          psql -h localhost -U bugsnap -d bugsnap_ai_ci -c "CREATE DATABASE bugsnap_ai_qa_run OWNER bugsnap"
+          npm --prefix backend run db:migrate
+
+      - name: Start BugSnap (CI runner mode)
+        env:
+          PORT: '5000'
+          QA_CI_RUNNER: 'true'
+          # Commits are not tested by the local commit hook here: the pipeline below does it.
+          QA_COMMIT_TRIGGER_ENABLED: 'false'
+          QA_AGENT_AUTONOMOUS: 'false'
+          QA_AGENT_ENV_DB: bugsnap_ai_qa_run
+          QA_AGENT_WORK_DIR: ${{ runner.temp }}/qa-agent
+          UPLOADS_DIR: ${{ runner.temp }}/uploads
+          QA_CI_PIPELINE_TIMEOUT_MS: '2700000'
+          # Optional: without these secrets the pipeline runs the approved tests only (no AI drafts,
+          # rule-based failure analysis).
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          GEMINI_MODEL: ${{ vars.GEMINI_MODEL }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/logs"
+          nohup npm --prefix backend start > "$RUNNER_TEMP/logs/backend.log" 2>&1 &
+          node scripts/qa-ci.js wait --timeout 180000
+
+      - name: Import the approved tests (qa/catalog.json)
+        run: node scripts/qa-ci.js import-catalog --file qa/catalog.json
+
+      - name: Run the QA Agent pipeline
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: node scripts/qa-ci.js run --out qa-agent-results --timeout 3000000
+
+      - name: Add the backend log
+        if: ${{ !cancelled() }}
+        run: |
+          mkdir -p qa-agent-results/logs
+          cp "$RUNNER_TEMP/logs/backend.log" qa-agent-results/logs/backend.log || true
+
+      - name: Upload the QA Agent results
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: qa-agent-results
+          path: qa-agent-results
+          if-no-files-found: warn
+          retention-days: 14

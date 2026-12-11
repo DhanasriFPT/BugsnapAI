@@ -38,6 +38,8 @@ app.use(
 // so they get a larger body limit than every other route.
 const captureBodyLimitMb = Math.ceil(config.maxScreenshotMb * 1.4) + 1;
 app.use('/api/captures', express.json({ limit: `${captureBodyLimitMb}mb`, reviver: stripNulReviver }));
+// CI/CD: an approved-test catalog and a pipeline bundle can be larger than other requests.
+app.use(['/api/qa-agent/ci/catalog/import', '/api/qa-agent/ci/import'], express.json({ limit: '20mb', reviver: stripNulReviver }));
 app.use(express.json({ limit: '1mb', reviver: stripNulReviver }));
 
 app.use('/api', apiRoutes);

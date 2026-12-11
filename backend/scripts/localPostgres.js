@@ -37,6 +37,9 @@ const APP_USER = 'bugsnap';
 const DATABASES = [
   'bugsnap_ai', 'bugsnap_ai_test', 'bugsnap_ai_dashboard_test', 'bugsnap_ai_jira_test', 'bugsnap_ai_flowpilot_test',
   'bugsnap_ai_qa_run', 'bugsnap_ai_qa_run_test', 'bugsnap_ai_qa_run_dashboard_test',
+  // CI/CD pipeline tests: a backend like a CI runner (empty database, catalog import), its QA instance,
+  // and a dashboard backend that imports the runner's results.
+  'bugsnap_ai_ci_test', 'bugsnap_ai_qa_run_ci_test', 'bugsnap_ai_ci_dashboard_test',
 ];
 
 const exe = (name) => path.join(BIN, process.platform === 'win32' ? `${name}.exe` : name);

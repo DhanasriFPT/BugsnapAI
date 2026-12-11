@@ -71,6 +71,7 @@ export const NAV_SECTIONS = [
       { label: 'Execution History', path: '/qa-agent/history', icon: 'list' },
       { label: 'Live Execution Monitor', path: '/qa-agent/monitor', icon: 'eye' },
       { label: 'Defect Analysis', path: '/qa-agent/defects', icon: 'bug' },
+      { label: 'CI/CD Automation', path: '/qa-agent/ci', icon: 'link' },
       { label: 'Agent Settings', path: '/qa-agent/settings', icon: 'settings' },
     ],
   },
@@ -99,6 +100,8 @@ export function activeNavPath(pathname, from) {
   if (pathname.startsWith('/qa-agent/features/')) return '/qa-agent/features';
   // A test case's page belongs to the Test Case Repository.
   if (pathname.startsWith('/qa-agent/test-cases/')) return '/qa-agent/test-cases';
+  // A pipeline's page belongs to CI/CD Automation.
+  if (pathname.startsWith('/qa-agent/ci/')) return '/qa-agent/ci';
   // A run's page belongs to Test Runs.
   if (pathname.startsWith('/qa-agent/runs/')) return '/qa-agent/runs';
   return ALL_ITEMS.find((item) => item.path === pathname)?.path ?? null;

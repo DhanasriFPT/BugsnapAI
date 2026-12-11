@@ -164,6 +164,27 @@ const config = {
     // dashboard keep their approval steps. false = commits only run related approved tests, and an
     // "Acceptance:" section starts an agent run that waits for a person.
     autonomous: parseBoolean(process.env.QA_AGENT_AUTONOMOUS, true),
+    // CI/CD pipelines (.github/workflows/qa-agent.yml → scripts/qa-ci.js → /api/qa-agent/ci). Pipelines only
+    // run approved tests; AI may design DRAFT test cases and analyse failures, never approve anything.
+    ci: {
+      enabled: parseBoolean(process.env.QA_CI_ENABLED, true),
+      // true only inside a CI job (throw-away database): allows importing the approved-test catalog.
+      runner: parseBoolean(process.env.QA_CI_RUNNER, false),
+      // AI in pipelines, when a Gemini key is configured (never for pull requests from forks).
+      ai: parseBoolean(process.env.QA_CI_AI, true),
+      pipelineTimeoutMs: Number(process.env.QA_CI_PIPELINE_TIMEOUT_MS) || 45 * 60_000,
+      gatesFile: process.env.QA_CI_GATES_FILE || 'qa/quality-gates.json',
+      catalogFile: process.env.QA_CI_CATALOG_FILE || 'qa/catalog.json',
+      artifactName: 'qa-agent-results',
+      // "Sync from GitHub" in the dashboard: imports finished CI pipelines from their artifacts.
+      // The token needs read access to Actions only; it is never logged or sent to the browser.
+      github: {
+        repository: process.env.QA_CI_GITHUB_REPOSITORY || '',
+        token: process.env.QA_CI_GITHUB_TOKEN || '',
+        workflow: process.env.QA_CI_GITHUB_WORKFLOW || 'qa-agent.yml',
+        apiUrl: (process.env.QA_CI_GITHUB_API_URL || 'https://api.github.com').replace(/\/+$/, ''),
+      },
+    },
   },
 
   // Where the dashboard runs (the Jira OAuth callback sends the browser back there).

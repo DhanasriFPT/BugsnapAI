@@ -15,7 +15,7 @@ if (!config.db.database.endsWith('_test')) {
 }
 
 try {
-  await query('TRUNCATE qa_commit_triggers, capture_recordings, captures, reports, jira_submissions, jira_connections, jira_oauth_states, flowpilot_submissions, qa_agent_jobs, qa_defects, qa_failure_analyses, qa_execution_results, qa_execution_runs, qa_automation_scripts, qa_test_cases, qa_generation_runs, qa_features');
+  await query('TRUNCATE qa_ci_pipelines, qa_commit_triggers, capture_recordings, captures, reports, jira_submissions, jira_connections, jira_oauth_states, flowpilot_submissions, qa_agent_jobs, qa_defects, qa_failure_analyses, qa_execution_results, qa_execution_runs, qa_automation_scripts, qa_test_cases, qa_generation_runs, qa_features');
   await fs.rm(path.join(config.storage.uploadsDir, 'screenshots'), { recursive: true, force: true });
   await fs.rm(path.join(config.storage.uploadsDir, 'recordings'), { recursive: true, force: true });
   console.log(`[BugSnap AI] Reset ${databaseLabel} and its screenshots and recordings.`);
