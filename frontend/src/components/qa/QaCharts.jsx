@@ -11,7 +11,7 @@ export const SERIES = ['var(--viz-series-1)', 'var(--viz-series-2)', 'var(--viz-
 
 const fmt = (value, unit) => (value === null || value === undefined ? 'N/A' : `${value}${unit || ''}`);
 
-function useTooltip() {
+export function useTooltip() {
   const [tip, setTip] = useState(null);
   const bind = (lines) => ({
     onPointerEnter: (event) => setTip({ lines, x: event.clientX, y: event.clientY }),
@@ -38,7 +38,7 @@ function useTooltip() {
   return { bind, node };
 }
 
-function TableView({ caption, columns, rows }) {
+export function TableView({ caption, columns, rows }) {
   return (
     <details className="viz-table">
       <summary>Show as table</summary>

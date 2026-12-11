@@ -161,6 +161,9 @@ test.describe('Captures API: list and delete (Milestone 4)', () => {
       browser: 'Google Chrome 157',
       jsErrorCount: 1,
       report: null, // not analyzed yet
+      // Quality Analytics grouping keys (same definitions as /api/analytics/quality).
+      module: null,
+      project: 'shop.example.com',
       capturedAt: second.capturedAt,
       createdAt: second.createdAt,
       screenshotUrl: `/api/captures/${second.id}/screenshot`,

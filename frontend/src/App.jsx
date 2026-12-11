@@ -7,6 +7,7 @@ import BugDetailsPage from './pages/BugDetailsPage.jsx';
 import SettingsPage from './pages/SettingsPage.jsx';
 import HelpPage from './pages/HelpPage.jsx';
 import NotFoundPage from './pages/NotFoundPage.jsx';
+import QualityAnalyticsPage from './pages/QualityAnalyticsPage.jsx';
 import QaOverviewPage from './pages/qa/QaOverviewPage.jsx';
 import QaFeaturesPage from './pages/qa/QaFeaturesPage.jsx';
 import QaFeatureNewPage from './pages/qa/QaFeatureNewPage.jsx';
@@ -65,6 +66,8 @@ function App() {
         {/* One page per bug. The old tab addresses open it at the matching section. */}
         <Route path="/captures/:id" element={<BugDetailsPage />} />
         <Route path="/captures/:id/:section" element={<LegacyBugSection />} />
+        {/* Quality Analytics: aggregate bug statistics, filters in the address. */}
+        <Route path="/quality-analytics" element={<QualityAnalyticsPage />} />
         {/* AI QA Agent */}
         <Route path="/qa-agent" element={<QaOverviewPage />} />
         <Route path="/qa-agent/features" element={<QaFeaturesPage />} />

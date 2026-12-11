@@ -33,7 +33,7 @@ export const LIST_PAGES = {
 };
 
 /** Status filters a URL may ask for (?status=…). */
-export const STATUS_FILTERS = ['all', 'new', 'pending', 'ai-draft', 'reviewed', 'approved'];
+export const STATUS_FILTERS = ['all', 'open', 'new', 'pending', 'ai-draft', 'reviewed', 'approved'];
 
 /** Old list addresses, kept working for bookmarks: where each one goes now. */
 export const LEGACY_LIST_REDIRECTS = {
@@ -55,6 +55,7 @@ export const NAV_SECTIONS = [
         count: (c) => c.approved,
         countLabel: 'approved reports',
       },
+      { label: 'Quality Analytics', path: '/quality-analytics', icon: 'chart' },
     ],
   },
   {

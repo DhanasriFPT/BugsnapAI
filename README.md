@@ -313,7 +313,7 @@ any website tabs** you want to capture errors from (see Limitations below).
 | GET  | `/api/captures` | List all captures (lightweight summaries, newest first) |
 | POST | `/api/captures` | Save a capture (JSON with a base64 screenshot). Returns `201` with the new capture |
 | GET  | `/api/captures/:id` | Read a saved capture |
-| PUT  | `/api/captures/:id` | Update `title`, `description`, `expectedResult`, `actualResult` and/or `status` (send only what changes). Evidence fields (page, screenshot, environment, errors, times) are read-only and rejected |
+| PUT  | `/api/captures/:id` | Update `title`, `description`, `expectedResult`, `actualResult` and/or `module` (`null` = unassigned) (send only what changes). Evidence fields (page, screenshot, environment, errors, times) are read-only and rejected |
 | DELETE | `/api/captures/:id` | Delete a capture and its screenshot. Returns `204` |
 | GET  | `/api/captures/:id/screenshot` | The screenshot image |
 | POST | `/api/captures/:id/recording` | Attach the Instant Replay video. Body: the raw WebM (`Content-Type: video/webm`), headers `X-Recording-Duration-Ms` (required if the file has no duration), optional `X-Recording-Started-At`, `X-Recording-Ended-At` (ISO 8601), `X-Recording-Width`, `X-Recording-Height`. Returns `201` with the recording metadata. Errors: `415` `RECORDING_TYPE_NOT_SUPPORTED`, `400` `RECORDING_EMPTY` or invalid headers, `413` `RECORDING_TOO_LARGE`, `422` `RECORDING_INVALID` (not a complete WebM video), `409` `RECORDING_EXISTS`, `404` unknown capture |
@@ -335,6 +335,13 @@ any website tabs** you want to capture errors from (see Limitations below).
 | GET  | `/api/jira/projects/:key/issue-types` | Issue types of the project (sub-tasks left out) |
 | GET  | `/api/jira/projects/:key/issue-types/:id/fields` | Fields for that project + issue type: allowed priorities, required fields the user must fill, fields BugSnap AI can't fill (blocking), permissions, attachment settings |
 | GET  | `/api/captures/:id/jira` | The prefilled Jira draft of the approved report (`draft: null` if not approved) and any Jira issue already created from it |
+| GET  | `/api/captures/:id/reproductions` | The bug's reproduction attempts, newest first |
+| POST | `/api/captures/:id/reproductions` | Record an attempt: `{ "outcome": "success"\|"failed"\|"in_progress"\|"inconclusive", "method": "manual"\|"automated", "attemptedBy", "attemptedAt", "notes" }` (synonyms such as `Reproduced` / `Not reproduced` are normalized). Returns `201` |
+| PUT  | `/api/captures/:id/reproductions/:attemptId` | Change an attempt (only the fields sent) |
+| DELETE | `/api/captures/:id/reproductions/:attemptId` | Delete an attempt recorded by mistake. Returns `204` |
+| GET  | `/api/analytics/quality` | Quality Analytics (aggregates only): `?range=7d\|30d\|90d\|4w\|8w\|12w\|month\|all\|custom&from=&to=&tz=&project=&module=&severity=&status=&method=` |
+| GET  | `/api/analytics/quality/export.csv` / `.pdf` | The same report as CSV or PDF, same parameters |
+| GET  | `/api/analytics/modules` | Module names in use (module picker on a bug's page) |
 | GET  | `/api/flowpilot/status` | FlowPilot checks: `not-configured` / `connected` / `needs-attention` / `error`, the account name and role, the target project, failed checks and extra permissions. Never the email, password or token |
 | GET  | `/api/captures/:id/flowpilot[?optional=true]` | The FlowPilot draft of the approved report (`draft: null` if not approved) and any work item already created from it |
 | POST | `/api/captures/:id/flowpilot` | Create the Bug work item: `{ "confirm": true, "revision", "title", "description", "priority": "LOW"\|"MEDIUM"\|"HIGH"\|"CRITICAL", "labels", "attachScreenshot" }`. Returns `201` with the work-item ID, key and URL |
@@ -389,6 +396,46 @@ Open http://localhost:5180 (backend must be running). The sidebar has five items
 Error codes: `400` invalid input, `404` not found, `409` duplicate, `413` too large,
 `503` database unavailable (same message for every database problem, so no setup details leak).
 Errors use one format: `{ "error": { "message": "...", "details": [{ "field", "message" }] } }`.
+
+### Quality Analytics
+
+**Workspace → Quality Analytics** (`/quality-analytics`) is a manager-level view of the bugs in
+BugSnap AI. Every number is calculated by PostgreSQL from the real data, in one request, from one
+filtered set of bugs, so the cards, the charts and the exports always agree. Nothing is estimated
+and no AI is used.
+
+| Section | What it shows |
+|---|---|
+| KPI cards | Total bugs (with the change against the previous period of the same length), open bugs (not yet approved by QA), critical bugs, approved bugs, reproduction success, new bugs this week |
+| Bugs by module | Horizontal bars, sorted; Top 5 / Top 10 / All; bugs without a module appear as **Unassigned**; unusually high modules are tagged **High** |
+| Bugs by severity | Donut with the total in the centre; every severity plus **Not assessed** (no AI report yet) |
+| Bug status distribution | New → AI draft → Reviewed → Approved |
+| Bug reproduction success | Gauge, with successful, failed and completed attempts (the denominator), and the separate bug-level figure |
+| Weekly bug trend | Bugs created and bugs approved per ISO week (Monday–Sunday), weeks with zero included |
+| Quality insights | Deterministic observations and recommendations calculated from the numbers above |
+
+**Filters**: date range (last 7/30/90 days, last 4/8/12 weeks, this month, all time, custom), project,
+module, severity, status and reproduction method. They apply when you press **Apply filters**, live
+in the address (links and Back/Forward work), and every chart and card uses them. Dates and weeks
+are in your browser's timezone. **Export CSV** / **Export PDF** download exactly what is shown.
+
+**Drill-down**: select a bar, segment, legend entry, week or card to open **All Bugs** filtered to
+exactly those bugs (same rules as the dashboard), with **Back to Quality Analytics**.
+
+**Definitions** (also under "How these numbers are calculated" on the page):
+
+- **Project** = the website (host) the bug was captured on. BugSnap AI has no project records.
+- **Module** = assigned by QA on the bug's page (**Module and reproduction**). Never guessed.
+- **Open** = not approved yet. BugSnap AI does not track fixes, so "Approved" (the report was
+  approved by QA) is the end of its workflow; approvals per week use the real approval time.
+- **Reproduction success rate** (attempt level) = successful ÷ (successful + failed) attempts made in
+  the period. *In progress* and *inconclusive* attempts are excluded, not counted as failures. With
+  no completed attempt the page says "No reproduction attempts recorded" (never 0% or 100%).
+- **Unique bugs reproduced** (bug level) = bugs with at least one successful attempt ÷ bugs with at
+  least one completed attempt. A different metric, shown separately.
+
+Reproduction attempts are recorded on a bug's page. Bugs captured before this feature have no
+attempts; none are invented, so the rate starts empty until attempts are recorded.
 
 ### AI analysis (Gemini)
 

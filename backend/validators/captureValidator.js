@@ -13,6 +13,7 @@ export const CAPTURE_LIMITS = Object.freeze({
   actualResult: 2000,
   pageUrl: 2048,
   pageTitle: 500,
+  module: 100,
   maxJsErrors: 100,
   errorMessage: 2000,
   errorSource: 2048,
@@ -248,13 +249,13 @@ export function validateCaptureInput(body) {
 // (analyze -> review -> approve), so setting it here would let a bug show as
 // approved without an approved report, or hide an approved one.
 // ---------------------------------------------------------------------------
-const EDITABLE_FIELDS = ['title', 'description', 'expectedResult', 'actualResult'];
+const EDITABLE_FIELDS = ['title', 'description', 'expectedResult', 'actualResult', 'module'];
 const READ_ONLY_FIELDS = [
   'id', 'status', 'page', 'capturedAt', 'screenshot', 'environment', 'jsErrors', 'createdAt', 'updatedAt',
 ];
 
 /**
- * @returns {Partial<{ title, description, expectedResult, actualResult }>}
+ * @returns {Partial<{ title, description, expectedResult, actualResult, module }>}
  * @throws {ValidationError}
  */
 export function validateCaptureUpdate(body) {
@@ -282,6 +283,16 @@ export function validateCaptureUpdate(body) {
   }
   if ('actualResult' in body) {
     changes.actualResult = check.optionalText(body.actualResult, 'actualResult', 'Actual result', CAPTURE_LIMITS.actualResult);
+  }
+
+  // The application module (Quality Analytics). Empty or null = unassigned.
+  if ('module' in body) {
+    if (body.module === null) {
+      changes.module = null;
+    } else {
+      const module = check.optionalText(body.module, 'module', 'Module', CAPTURE_LIMITS.module).replace(/\s+/g, ' ');
+      changes.module = module === '' ? null : module;
+    }
   }
 
   if (check.errors.length === 0 && Object.keys(changes).length === 0) {

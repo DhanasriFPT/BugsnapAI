@@ -14,6 +14,8 @@ import { postgresQaCommitTriggerRepository } from './postgresQaCommitTriggerRepo
 import { postgresQaCiRepository } from './postgresQaCiRepository.js';
 import { createFileScreenshotStore } from './fileScreenshotStore.js';
 import { postgresRecordingRepository } from './postgresRecordingRepository.js';
+import { postgresReproductionRepository } from './postgresReproductionRepository.js';
+import { postgresQualityAnalyticsRepository } from './postgresQualityAnalyticsRepository.js';
 import { createFileRecordingStore } from './fileRecordingStore.js';
 
 export const captureRepository = postgresCaptureRepository;
@@ -34,3 +36,7 @@ export const screenshotStore = createFileScreenshotStore(
 // Instant Replay screen recordings: metadata in PostgreSQL, videos as files.
 export const recordingRepository = postgresRecordingRepository;
 export const recordingStore = createFileRecordingStore(path.join(config.storage.uploadsDir, 'recordings'));
+
+// Quality Analytics: bug reproduction attempts and the dashboard's aggregate queries.
+export const reproductionRepository = postgresReproductionRepository;
+export const qualityAnalyticsRepository = postgresQualityAnalyticsRepository;

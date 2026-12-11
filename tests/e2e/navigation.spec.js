@@ -19,6 +19,7 @@ const ITEMS = [
   { label: 'Dashboard', path: '/', heading: 'Dashboard' },
   { label: 'All Bugs', path: '/bugs', heading: 'All Bugs' },
   { label: 'Approved Reports', path: '/approved', heading: 'Approved Reports' },
+  { label: 'Quality Analytics', path: '/quality-analytics', heading: 'Quality Analytics' },
   // AI QA Agent section
   { label: 'Overview', path: '/qa-agent', heading: 'AI QA Agent' },
   { label: 'New Features', path: '/qa-agent/features', heading: 'New Features' },

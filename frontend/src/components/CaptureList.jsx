@@ -6,6 +6,7 @@ import { Link } from 'react-router-dom';
 import { deleteCapture } from '../services/api.js';
 import { BUG_STATUSES, SEVERITY_LABELS, bugStatusOf, matchesStatusFilter } from '../constants/statuses.js';
 import { formatDateTime, hostnameOf } from '../utils/format.js';
+import { analyticsReturnPath } from '../constants/analytics.js';
 import StatusBadge from './StatusBadge.jsx';
 import StateMessage from './StateMessage.jsx';
 import ConfirmDialog from './ConfirmDialog.jsx';
@@ -14,6 +15,7 @@ import Icon from './Icon.jsx';
 const FILTER_LABELS = {
   all: 'All',
   pending: 'Pending review',
+  open: 'Open (not approved)',
   ...Object.fromEntries(BUG_STATUSES.map((status) => [status.value, status.label])),
 };
 
@@ -42,6 +44,9 @@ export function SeverityBadge({ severity }) {
  * @param {import('react').ReactNode} [props.footer] - shown under the table, e.g. "View all bugs"
  * @param {string} props.from - path of this list (the sidebar highlights it on the details page)
  * @param {{ title: string, text: string }} props.empty - shown when the list has no bugs at all
+ * @param {{ labels: string[], fromAnalytics: boolean, matches: (capture: object) => boolean } | null} [props.drilldown]
+ *   extra filters opened from Quality Analytics (module, severity, project, period)
+ * @param {() => void} [props.onClearDrilldown]
  */
 function CaptureList({
   load,
@@ -56,6 +61,8 @@ function CaptureList({
   footer = null,
   from,
   empty,
+  drilldown = null,
+  onClearDrilldown,
 }) {
   const [search, setSearch] = useState('');
   const [ownFilter, setOwnFilter] = useState('all');
@@ -74,18 +81,22 @@ function CaptureList({
     const query = search.trim().toLowerCase();
     return captures.filter(
       (capture) =>
-        matchesStatusFilter(capture, statusFilter) && (query === '' || capture.title.toLowerCase().includes(query))
+        matchesStatusFilter(capture, statusFilter) &&
+        (!drilldown || drilldown.matches(capture)) &&
+        (query === '' || capture.title.toLowerCase().includes(query))
     );
-  }, [captures, search, statusFilter]);
+  }, [captures, search, statusFilter, drilldown]);
 
   const shownCaptures = limit ? filteredCaptures.slice(0, limit) : filteredCaptures;
-  const isFiltering = search.trim() !== '' || statusFilter !== 'all';
+  const isFiltering = search.trim() !== '' || statusFilter !== 'all' || Boolean(drilldown);
   // A filter asked for by the URL (e.g. "Pending review") gets its own chip so it can be seen and cleared.
   const chips = filters && !filters.includes(statusFilter) ? [...filters, statusFilter] : filters;
 
   function clearFilters() {
     setSearch('');
-    setStatusFilter('all');
+    // One address change for both, so neither overwrites the other.
+    if (drilldown && onClearDrilldown) onClearDrilldown({ status: true });
+    else setStatusFilter('all');
   }
 
   function openDeleteDialog(capture) {
@@ -277,6 +288,30 @@ function CaptureList({
                 </button>
               );
             })}
+          </div>
+        )}
+
+        {drilldown && (
+          <div className="drilldown-bar" role="group" aria-label="Filters from Quality Analytics" data-testid="drilldown-bar">
+            <span className="drilldown-title">
+              <Icon name="chart" size={16} />
+              {drilldown.fromAnalytics ? 'Opened from Quality Analytics:' : 'Also filtered by:'}
+            </span>
+            {drilldown.labels.map((label) => (
+              <span key={label} className="drilldown-chip">
+                {label}
+              </span>
+            ))}
+            <span className="drilldown-actions">
+              {drilldown.fromAnalytics && (
+                <Link to={analyticsReturnPath()} className="link-arrow">
+                  <Icon name="arrowLeft" size={14} /> Back to Quality Analytics
+                </Link>
+              )}
+              <button type="button" className="btn btn-small btn-secondary" onClick={() => onClearDrilldown?.()}>
+                Clear these filters
+              </button>
+            </span>
           </div>
         )}
 

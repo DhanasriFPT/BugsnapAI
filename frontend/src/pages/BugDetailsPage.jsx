@@ -3,6 +3,7 @@
 //   Main column  2 Generate AI Report  (no report yet)
 //                2-3 AI analysis notes + the editable report, Save, Approve Report
 //                4 Export (PDF/JSON) and Create FlowPilot Bug (approved reports only)
+//                Module and reproduction attempts (feed Quality Analytics)
 //   Side column  the evidence, always visible: screenshot, captured page and browser
 //                details, what QA entered, JavaScript errors.
 // Only the actions that fit the bug's status are shown. Everything comes from the backend API.
@@ -27,6 +28,7 @@ import StatusBadge from '../components/StatusBadge.jsx';
 import StateMessage from '../components/StateMessage.jsx';
 import Icon from '../components/Icon.jsx';
 import ScreenRecording from '../components/ScreenRecording.jsx';
+import BugTriagePanel from '../components/BugTriagePanel.jsx';
 
 const BACK_LINKS = { '/': 'Dashboard', '/bugs': 'All Bugs', '/approved': 'Approved Reports' };
 
@@ -358,7 +360,14 @@ function BugDetailsPage() {
       </header>
 
       <div className="bug-layout">
-        <div className="bug-main">{renderReportColumn()}</div>
+        <div className="bug-main">
+          {renderReportColumn()}
+          {/* Quality Analytics data: module and reproduction attempts. */}
+          <BugTriagePanel
+            capture={capture}
+            onModuleSaved={(module) => setLoad((previous) => ({ ...previous, capture: { ...previous.capture, module } }))}
+          />
+        </div>
         <EvidencePanel capture={capture} />
       </div>
     </div>

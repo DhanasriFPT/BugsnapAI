@@ -4,12 +4,13 @@
 // SQL text, which prevents SQL injection.
 import { query } from '../db/pool.js';
 import { toAppError } from '../db/errors.js';
+import { projectSql } from '../analytics/bugDimensions.js';
 
 const COLUMNS = `
   id, status, title, description, expected_result, actual_result,
   page_url, page_title, captured_at, environment, js_errors,
   screenshot_file_name, screenshot_mime_type, screenshot_size_bytes,
-  created_at, updated_at`;
+  module, created_at, updated_at`;
 
 // Fields that PUT /api/captures/:id may change → their column names.
 const UPDATABLE_COLUMNS = {
@@ -18,6 +19,7 @@ const UPDATABLE_COLUMNS = {
   expectedResult: 'expected_result',
   actualResult: 'actual_result',
   status: 'status',
+  module: 'module',
 };
 
 const iso = (value) => (value instanceof Date ? value.toISOString() : value);
@@ -35,6 +37,8 @@ function toRecord(row) {
     capturedAt: iso(row.captured_at),
     environment: row.environment,
     jsErrors: row.js_errors,
+    // Application module assigned by QA (null = unassigned).
+    module: row.module ?? null,
     screenshot: {
       fileName: row.screenshot_file_name,
       mimeType: row.screenshot_mime_type,
@@ -103,7 +107,8 @@ export const postgresCaptureRepository = {
    */
   async listSummaries() {
     const { rows } = await run(
-      `SELECT c.id, c.title, c.status, c.page_url, c.page_title, c.captured_at, c.created_at,
+      `SELECT c.id, c.title, c.status, c.page_url, c.page_title, c.captured_at, c.created_at, c.module,
+              ${projectSql('c')} AS project,
               c.environment ->> 'browserName'    AS browser_name,
               c.environment ->> 'browserVersion' AS browser_version,
               jsonb_array_length(c.js_errors -> 'items') AS js_error_count,
@@ -125,6 +130,9 @@ export const postgresCaptureRepository = {
       page: { url: row.page_url, title: row.page_title },
       browser: [row.browser_name, row.browser_version?.split('.')[0]].filter(Boolean).join(' '),
       jsErrorCount: row.js_error_count,
+      // Grouping keys shared with Quality Analytics (backend/analytics/bugDimensions.js).
+      module: row.module ?? null,
+      project: row.project ?? '',
       report: row.report_status
         ? { status: row.report_status, severity: row.report_severity, version: row.report_version }
         : null,

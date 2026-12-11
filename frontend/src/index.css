@@ -3896,3 +3896,853 @@ a.cell-title:focus-visible {
     grid-template-columns: 1fr;
   }
 }
+
+/* =====================================================================================
+   Quality Analytics (pages/QualityAnalyticsPage.jsx, components/analytics/*)
+   Reuses the app's tokens, cards (.stat-card) and chart frame (.viz-card). Series colours
+   come from --viz-series-*; severity and status fills are validated palettes defined in
+   constants/analytics.js. Text always uses text colours.
+   ===================================================================================== */
+.qan-export-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.qan-filterbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 12px 14px;
+  margin-bottom: 16px;
+  padding: 14px 16px;
+  background: var(--color-surface);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-sm);
+}
+
+.qan-filter {
+  display: grid;
+  gap: 4px;
+  min-width: 150px;
+  font-size: var(--font-small);
+  font-weight: 600;
+  color: var(--color-muted);
+}
+
+.qan-filter .select,
+.qan-filter .input {
+  min-height: 38px;
+  font-weight: 400;
+}
+
+.qan-filter-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-left: auto;
+}
+
+.qan-filter-actions .btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.qan-filter-error {
+  flex-basis: 100%;
+}
+
+.qan-filter-tz {
+  flex-basis: 100%;
+  margin: 0;
+  font-size: var(--font-small);
+}
+
+.qan-period {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0 0 14px;
+  font-size: var(--font-small);
+  color: var(--color-text);
+}
+
+.qan-body {
+  transition: opacity 160ms ease;
+}
+
+.qan-body.is-refreshing {
+  opacity: 0.55;
+  pointer-events: none;
+}
+
+.qan-kpis {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(190px, 1fr));
+  gap: 14px;
+  margin-bottom: 18px;
+}
+
+.qan-kpis .stat-card {
+  min-width: 0;
+}
+
+.qan-delta {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  margin: 2px 0 0;
+  font-size: var(--font-small);
+  font-weight: 600;
+  color: var(--color-dark);
+}
+
+.qan-analytics-grid {
+  grid-template-columns: repeat(auto-fit, minmax(340px, 1fr));
+}
+
+.qan-chart {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  animation: qan-fade-in 240ms ease both;
+}
+
+@keyframes qan-fade-in {
+  from { opacity: 0; transform: translateY(4px); }
+  to { opacity: 1; transform: none; }
+}
+
+.qan-chart-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.qan-chart-head .viz-title {
+  margin-bottom: 2px;
+}
+
+.qan-chart-sub,
+.qan-chart-note {
+  margin: 0;
+  font-size: var(--font-small);
+  color: var(--color-muted);
+}
+
+.qan-chart-empty {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0;
+  padding: 28px 12px;
+  justify-content: center;
+  border: 1px dashed var(--color-border);
+  border-radius: var(--radius-sm);
+  color: var(--color-muted);
+}
+
+.qan-segmented {
+  display: inline-flex;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-sm);
+  overflow: hidden;
+}
+
+.qan-segmented button {
+  padding: 4px 10px;
+  border: 0;
+  border-left: 1px solid var(--color-border);
+  background: var(--color-surface);
+  color: var(--color-dark);
+  font-size: var(--font-small);
+  cursor: pointer;
+}
+
+.qan-segmented button:first-child {
+  border-left: 0;
+}
+
+.qan-segmented button.active {
+  background: var(--color-tint-blue);
+  color: var(--color-primary);
+  font-weight: 700;
+}
+
+/* Module bars */
+.qan-hbars {
+  display: grid;
+  gap: 2px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.qan-hbar-row {
+  display: grid;
+  grid-template-columns: minmax(110px, 30%) 1fr 92px;
+  align-items: center;
+  gap: 12px;
+  min-height: 32px;
+  padding: 2px 6px;
+  border-radius: 4px;
+  color: var(--color-text);
+  text-decoration: none;
+}
+
+.qan-hbar-row:hover,
+.qan-hbar-row:focus-visible {
+  background: var(--color-surface-muted);
+}
+
+.qan-hbar-label {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  overflow-wrap: anywhere;
+  font-size: 0.875rem;
+}
+
+.qan-hbar-row.is-unassigned .qan-hbar-label {
+  font-style: italic;
+  color: var(--color-muted);
+}
+
+.qan-tag-high {
+  padding: 0 6px;
+  border-radius: 999px;
+  background: var(--color-tint-blue);
+  color: var(--color-primary);
+  font-size: 0.7rem;
+  font-style: normal;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.03em;
+}
+
+.qan-hbar-track {
+  display: block;
+  height: 14px;
+  border-left: 1px solid #c2c2c2;
+}
+
+.qan-hbar {
+  display: block;
+  height: 100%;
+  min-width: 2px;
+  border-radius: 0 4px 4px 0;
+  transition: width 320ms ease;
+}
+
+.qan-hbar-value {
+  font-size: 0.875rem;
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+}
+
+/* Legends (clickable) */
+.qan-legend {
+  display: grid;
+  gap: 2px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.qan-legend-inline {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 16px;
+  font-size: var(--font-small);
+  color: var(--color-muted);
+}
+
+.qan-legend-inline li {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.qan-legend-item {
+  display: grid;
+  grid-template-columns: 12px 1fr auto 52px;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 6px;
+  border-radius: 4px;
+  color: var(--color-text);
+  font-size: 0.875rem;
+  font-variant-numeric: tabular-nums;
+  text-decoration: none;
+}
+
+.qan-legend-item:hover,
+.qan-legend-item:focus-visible {
+  background: var(--color-surface-muted);
+}
+
+.qan-legend-item .muted {
+  text-align: right;
+}
+
+.qan-swatch {
+  display: inline-block;
+  width: 12px;
+  height: 12px;
+  border-radius: 3px;
+}
+
+/* Severity donut */
+.qan-donut-wrap {
+  display: grid;
+  grid-template-columns: minmax(140px, 180px) 1fr;
+  align-items: center;
+  gap: 16px;
+}
+
+.qan-donut {
+  width: 100%;
+  height: auto;
+}
+
+.qan-donut-seg {
+  cursor: pointer;
+  transition: opacity 120ms ease;
+}
+
+.qan-donut-seg:hover,
+.qan-donut-seg:focus-visible {
+  opacity: 0.82;
+  outline: none;
+}
+
+.qan-donut-seg:focus-visible {
+  stroke: var(--color-navy);
+  stroke-width: 3;
+}
+
+.qan-donut-total {
+  font-size: 34px;
+  font-weight: 700;
+  fill: var(--color-text);
+}
+
+.qan-donut-caption {
+  font-size: 13px;
+  fill: var(--color-muted);
+}
+
+/* Weekly columns */
+.qan-columns {
+  position: relative;
+  height: 220px;
+  margin: 8px 0 26px 30px;
+}
+
+.qan-columns-grid span {
+  position: absolute;
+  left: -30px;
+  right: 0;
+  transform: translateY(50%);
+  border-bottom: 1px solid var(--viz-grid);
+  font-size: 0.72rem;
+  font-variant-numeric: tabular-nums;
+  line-height: 0;
+  color: var(--color-muted);
+}
+
+.qan-columns-grid span:last-child {
+  border-bottom-color: #c2c2c2;
+}
+
+.qan-columns-plot {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  grid-template-columns: repeat(var(--weeks), minmax(0, 1fr));
+  align-items: stretch;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.qan-col-slot {
+  position: relative;
+  min-width: 0;
+}
+
+.qan-col-hit {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+  border-radius: 4px;
+}
+
+.qan-col-hit:hover,
+.qan-col-hit:focus-visible {
+  background: rgba(37, 99, 235, 0.06);
+}
+
+.qan-col-pair {
+  display: flex;
+  align-items: flex-end;
+  gap: 2px;
+  height: 100%;
+  width: 70%;
+  max-width: 34px;
+}
+
+.qan-col {
+  flex: 1;
+  min-height: 0;
+  border-radius: 4px 4px 0 0;
+  transition: height 320ms ease;
+}
+
+.qan-col-label {
+  position: absolute;
+  top: calc(100% + 6px);
+  left: 50%;
+  transform: translateX(-50%);
+  white-space: nowrap;
+  font-size: 0.72rem;
+  color: var(--color-muted);
+}
+
+/* Reproduction gauge */
+.qan-gauge-wrap {
+  position: relative;
+  max-width: 260px;
+  margin: 0 auto;
+}
+
+.qan-gauge {
+  width: 100%;
+  height: auto;
+}
+
+.qan-gauge-center {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 4px;
+  display: grid;
+  justify-items: center;
+  text-align: center;
+  font-size: var(--font-small);
+}
+
+.qan-gauge-value {
+  font-size: 2rem;
+  line-height: 1.1;
+  color: var(--color-text);
+}
+
+.qan-gauge-none {
+  max-width: 170px;
+  font-size: 0.95rem;
+  color: var(--color-dark);
+}
+
+.qan-repro-stats {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+  margin: 0;
+}
+
+.qan-repro-stats div {
+  padding: 8px 10px;
+  border-radius: var(--radius-sm);
+  background: var(--color-surface-muted);
+}
+
+.qan-repro-stats dt {
+  font-size: 0.75rem;
+  color: var(--color-muted);
+}
+
+.qan-repro-stats dd {
+  margin: 2px 0 0;
+  font-size: 1.15rem;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+
+.qan-repro-bug-level {
+  margin: 0;
+  font-size: var(--font-small);
+}
+
+/* Status segmented bar */
+.qan-segbar {
+  display: flex;
+  gap: 2px;
+  height: 28px;
+  border-radius: 6px;
+  overflow: hidden;
+}
+
+.qan-segbar-part {
+  min-width: 6px;
+  transition: flex-grow 320ms ease, opacity 120ms ease;
+}
+
+.qan-segbar-part:hover,
+.qan-segbar-part:focus-visible {
+  opacity: 0.8;
+  outline: 2px solid var(--color-navy);
+  outline-offset: -2px;
+}
+
+/* Insights */
+.qan-insight-cols {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
+  gap: 18px;
+  margin-bottom: 10px;
+}
+
+.qan-insight-heading {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 0 0 8px;
+  font-size: 0.95rem;
+  color: var(--color-navy);
+}
+
+.qan-insight-list {
+  display: grid;
+  gap: 8px;
+  margin: 0;
+  padding-left: 18px;
+}
+
+.qan-definitions {
+  margin-bottom: 24px;
+  padding: 12px 16px;
+}
+
+.qan-definitions summary {
+  cursor: pointer;
+  font-weight: 600;
+}
+
+.qan-definitions dl {
+  display: grid;
+  gap: 8px;
+  margin: 12px 0 0;
+}
+
+.qan-definitions dt {
+  font-weight: 600;
+}
+
+.qan-definitions dd {
+  margin: 0;
+  color: var(--color-muted);
+  font-size: var(--font-small);
+}
+
+/* Loading skeleton + empty banner */
+.qan-skeleton-cards {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(190px, 1fr));
+  gap: 14px;
+  margin-bottom: 18px;
+}
+
+.qan-skeleton-charts {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(340px, 1fr));
+  gap: 16px;
+}
+
+.qan-skel {
+  display: block;
+  height: 260px;
+  border-radius: var(--radius-sm);
+  background: linear-gradient(90deg, var(--color-surface-muted) 25%, #e9eef5 50%, var(--color-surface-muted) 75%);
+  background-size: 200% 100%;
+  animation: qan-shimmer 1.2s ease-in-out infinite;
+}
+
+.qan-skel-card {
+  height: 112px;
+}
+
+.qan-skel-wide {
+  grid-column: 1 / -1;
+}
+
+@keyframes qan-shimmer {
+  from { background-position: 200% 0; }
+  to { background-position: -200% 0; }
+}
+
+.qan-empty-banner {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  margin-bottom: 16px;
+  padding: 14px 16px;
+  border: 1px solid var(--color-border);
+  border-left: 4px solid var(--color-light-blue);
+  border-radius: var(--radius-sm);
+  background: var(--color-tint-blue);
+}
+
+.qan-empty-banner .state-title {
+  margin: 0;
+}
+
+.qan-empty-banner p {
+  margin: 0;
+}
+
+.qan-empty-banner .btn {
+  margin-left: auto;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .qan-chart,
+  .qan-skel,
+  .qan-hbar,
+  .qan-col,
+  .qan-segbar-part,
+  .qan-body {
+    animation: none;
+    transition: none;
+  }
+}
+
+@media (max-width: 720px) {
+  .qan-filter {
+    flex: 1 1 140px;
+    min-width: 0;
+  }
+
+  .qan-filter-actions {
+    margin-left: 0;
+    width: 100%;
+  }
+
+  .qan-analytics-grid,
+  .qan-skeleton-charts {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .qan-donut-wrap {
+    grid-template-columns: minmax(0, 1fr);
+    justify-items: center;
+  }
+
+  .qan-donut {
+    max-width: 200px;
+  }
+
+  .qan-legend {
+    width: 100%;
+  }
+
+  .qan-hbar-row {
+    grid-template-columns: minmax(90px, 34%) 1fr 74px;
+    gap: 8px;
+  }
+
+  .qan-col-label {
+    font-size: 0.65rem;
+  }
+}
+
+/* Bug list: filters opened from Quality Analytics */
+.drilldown-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin: 0 16px 12px;
+  padding: 10px 12px;
+  border-radius: var(--radius-sm);
+  background: var(--color-tint-blue);
+  font-size: var(--font-small);
+}
+
+.drilldown-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-weight: 700;
+  color: var(--color-navy);
+}
+
+.drilldown-chip {
+  padding: 2px 8px;
+  border: 1px solid var(--color-border);
+  border-radius: 999px;
+  background: var(--color-surface);
+}
+
+.drilldown-actions {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  margin-left: auto;
+}
+
+/* Bug page: module and reproduction attempts */
+.triage-card {
+  display: grid;
+  gap: 18px;
+  padding: 18px;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-sm);
+  background: var(--color-surface);
+}
+
+.triage-inline {
+  display: flex;
+  gap: 8px;
+}
+
+.triage-inline .input {
+  flex: 1;
+}
+
+.triage-saved {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  color: var(--color-success-text);
+}
+
+.triage-heading {
+  margin: 0 0 4px;
+  font-size: 1rem;
+  color: var(--color-navy);
+}
+
+.triage-attempts {
+  display: grid;
+  gap: 8px;
+  margin: 12px 0;
+  padding: 0;
+  list-style: none;
+}
+
+.triage-attempts li {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  gap: 4px 12px;
+  padding: 10px 12px;
+  border: 1px solid var(--color-divider);
+  border-radius: var(--radius-sm);
+  background: var(--color-background);
+}
+
+.triage-attempt-main {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.triage-attempt-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  grid-row: 1 / span 2;
+  grid-column: 2;
+}
+
+.triage-notes {
+  margin: 0;
+  font-size: var(--font-small);
+  white-space: pre-wrap;
+}
+
+.triage-form {
+  padding-top: 12px;
+  border-top: 1px solid var(--color-divider);
+}
+
+.select-small {
+  padding: 4px 8px;
+  font-size: var(--font-small);
+}
+
+.repro-badge {
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 0.75rem;
+  font-weight: 700;
+}
+
+.repro-success { background: var(--color-success-soft); color: var(--color-success-text); }
+.repro-failed { background: var(--color-danger-soft); color: var(--color-danger-text); }
+.repro-in_progress { background: var(--color-tint-blue); color: var(--color-primary); }
+.repro-inconclusive { background: var(--color-surface-muted); color: var(--color-dark); }
+
+@media (max-width: 720px) {
+  .triage-inline {
+    flex-direction: column;
+  }
+
+  .drilldown-actions {
+    margin-left: 0;
+  }
+}
+
+/* Quality Analytics layout: 6 KPI cards in one row (3 + 3, 2 + 2 + 2 on smaller screens);
+   module chart full width, then severity | status | reproduction, then the weekly trend. */
+.qan-kpis {
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+}
+
+.qan-analytics-grid {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+
+.qan-insights h2.viz-title {
+  font-size: 1rem;
+}
+
+@media (max-width: 1400px) {
+  .qan-kpis {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 1100px) {
+  .qan-analytics-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .qan-analytics-grid > [data-testid='chart-reproduction'] {
+    grid-column: 1 / -1;
+  }
+}
+
+@media (max-width: 720px) {
+  .qan-kpis {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .qan-analytics-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+/* Module names wrap between words; the "High" tag moves to the next line instead of splitting a word. */
+.qan-hbar-label {
+  flex-wrap: wrap;
+  min-width: 0;
+  overflow-wrap: break-word;
+}

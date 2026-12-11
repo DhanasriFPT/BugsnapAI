@@ -39,10 +39,11 @@ export function countBugs(captures) {
   return { ...counts, pendingReview: counts['ai-draft'] + counts.reviewed };
 }
 
-/** Does a bug match a status filter? ("pending" = AI draft or Reviewed) */
+/** Does a bug match a status filter? ("pending" = AI draft or Reviewed; "open" = not approved yet) */
 export function matchesStatusFilter(capture, filter) {
   if (filter === 'all') return true;
   const status = bugStatusOf(capture);
+  if (filter === 'open') return status !== 'approved';
   return filter === 'pending' ? PENDING_REVIEW.includes(status) : status === filter;
 }
 

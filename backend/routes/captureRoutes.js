@@ -12,6 +12,7 @@ import { analyzeCapture, getLatestReport } from '../controllers/analysisControll
 import { saveReview, approveReport, reopenReport, exportJson, exportPdf } from '../controllers/reportController.js';
 import { getCaptureJira, submitIssue } from '../controllers/jiraController.js';
 import { getCaptureFlowPilot, submitBug } from '../controllers/flowpilotController.js';
+import { listReproductions, createReproduction, updateReproduction, deleteReproduction } from '../controllers/reproductionController.js';
 import { uploadRecording, getRecording, streamRecording, deleteRecording } from '../controllers/recordingController.js';
 
 const router = Router();
@@ -34,6 +35,12 @@ router.get('/:id/jira', getCaptureJira);
 router.post('/:id/jira', submitIssue);
 router.get('/:id/flowpilot', getCaptureFlowPilot);
 router.post('/:id/flowpilot', submitBug);
+
+// Bug reproduction attempts (Quality Analytics).
+router.get('/:id/reproductions', listReproductions);
+router.post('/:id/reproductions', createReproduction);
+router.put('/:id/reproductions/:attemptId', updateReproduction);
+router.delete('/:id/reproductions/:attemptId', deleteReproduction);
 
 // Instant Replay screen recording (raw WebM body; only this route accepts video).
 router.post('/:id/recording', express.raw({ type: 'video/webm', limit: config.maxRecordingBytes }), uploadRecording);
